@@ -1,0 +1,59 @@
+name: Publish verified Snip AI 4.0.2 Mac installers
+on:
+  push:
+    branches: [release-staging/v4.0.2-macos-publish]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Paid
+            run: '47123526936'
+            target: b10846a5e2c27221830916e6e97bc2491968460d
+            prefix: Snip-AI
+            tag: v4.0.2-macos
+          - edition: Free
+            run: '47123543620'
+            target: 0abfff0692cb21a51c9abe3f1170ff7c2723321e
+            prefix: Snip-AI-Free
+            tag: v4.0.2-macos-free
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ matrix.run }}
+      TARGET: ${{ matrix.target }}
+      TAG: ${{ matrix.tag }}
+      EDITION: ${{ matrix.edition }}
+      PREFIX: ${{ matrix.prefix }}
+    steps:
+      - name: Verify native launch and build result
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$RUN_ID" --json headSha --jq .headSha)" = "$TARGET"
+          gh run watch "$RUN_ID" --exit-status --interval 15
+          test "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = success
+      - name: Download and checksum verified installers
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name macos-installer-macos-15 --dir arm
+          gh run download "$RUN_ID" --name macos-installer-macos-15-intel --dir intel
+          mkdir assets
+          cp "$(find arm -name "$PREFIX-4.0.2-mac-arm64.dmg" -type f)" assets/
+          cp "$(find intel -name "$PREFIX-4.0.2-mac-x64.dmg" -type f)" assets/
+          cd assets
+          sha256sum *.dmg > SHA256SUMS-macos.txt
+      - name: Publish checked installers
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Automatically save distinct 60-second windows from supported livestream chat highlights and bring them into one continuous Appearance timeline. Generation processes one clip per captured window.
+
+          Both installers bundle the offline speech and video runtime and passed native launch and export checks. These builds use local signing and are not Apple-notarized.
+          NOTES
+          gh release create "$TAG" assets/* --target "$TARGET" --title "Snip AI 4.0.2 $EDITION for macOS" --notes-file release-notes.md --latest=false
