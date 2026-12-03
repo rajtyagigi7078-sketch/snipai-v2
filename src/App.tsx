@@ -502,7 +502,7 @@ export function SettingsPage({
 
       {freePlan ? <div className="settings-card license-settings-card">
         <strong>Snip AI Free</strong>
-        <p>15 caption styles · {freePlan.remaining} of 10 YouTube links left today</p>
+        <p>15 caption styles · {freePlan.remaining} of 10 YouTube links available in 24 hours</p>
         <button type="button" className="settings-choice" onClick={onUpgrade}>{UPGRADE_LABEL}</button>
       </div> : <LicenseActivation />}
 
@@ -1234,6 +1234,8 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
     setIsProcessing(false);
     setProcessingProgress(0);
     setProcessingStage(0);
+  } finally {
+    if (freePlan) void onRefreshPlan?.();
   }
 };;
 
@@ -1746,7 +1748,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
                     {window.snipaiDesktop && <button type="button" className="primary-small"
                       disabled={!youtubeLink.trim()} onClick={() => void handleYoutubeLink(true)}>Live capture</button>}
                   </div>
-                  {freePlan && <div className="free-link-quota" role="status">{freePlan.remaining} of 10 YouTube links left today{freePlan.remaining === 0 && <> · <button type="button" onClick={onUpgrade}>{UPGRADE_LABEL}</button></>}</div>}
+                  {freePlan && <div className="free-link-quota" role="status">{freePlan.remaining} of 10 YouTube links available in 24 hours{freePlan.remaining === 0 && <> · <button type="button" onClick={onUpgrade}>{UPGRADE_LABEL}</button></>}</div>}
                   <div className="upload-note">Processing happens locally on your computer</div>
                 </div>
               )}
@@ -1997,8 +1999,10 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
                   </div>
                 </div>
 
+                {freePlan && <span id="free-generation-quota" role="status">{freePlan.generationsRemaining} of 10 generations available in 24 hours</span>}
+
                 <button
-                  className="generate-button"
+                  className="generate-button" aria-describedby={freePlan ? "free-generation-quota" : undefined}
                   onClick={() => void startProcessing()}
                   disabled={isProcessing}
                 >

@@ -31,7 +31,7 @@ function UpgradeDialog({ onClose, onActivated }: { onClose: () => void; onActiva
     <button className="free-upgrade-close" type="button" aria-label="Close upgrade" disabled={busy} onClick={onClose}><X size={18}/></button>
     <LockKeyhole size={24} aria-hidden="true"/>
     <h2 id="upgrade-title">{UPGRADE_LABEL}</h2>
-    <p>Get the Preview editor, all typography captions and unlimited YouTube link imports with one lifetime purchase.</p>
+    <p>Get the Preview editor, all typography captions and unlimited link imports and generations with one lifetime purchase.</p>
     <button className="free-upgrade-primary" type="button" onClick={() => void openUrl("https://snipai.co.in/product.html?product=snip-ai").catch(reason => setError(String(reason)))}>Get Snip AI for ₹99 ↗</button>
     <form onSubmit={async event => {
       event.preventDefault();
