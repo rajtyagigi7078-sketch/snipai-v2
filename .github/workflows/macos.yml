@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v4.0.0-mac-build]
+    branches: [release/v4.0.2-mac-paid-build]
 permissions:
   contents: read
 concurrency:
@@ -71,7 +71,6 @@ jobs:
           name: macos-installer-${{ matrix.os }}
           path: |
             release-mac/*.dmg
-            release-mac/*.zip
             macos-e2e-report.json
             .build/mac-ui-smoke/*
           include-hidden-files: true

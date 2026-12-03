@@ -473,7 +473,8 @@ function createMediaBackend(backendOptions) {
       const metadata = await run(rt.python, ['-m', 'yt_dlp', '--ignore-config', '--js-runtimes', `node:${rt.node}`,
         '--no-playlist', '--skip-download', '--socket-timeout', '15', '--retries', '1', '--print', '%(title)j',
         '--print', '%(thumbnail)j', '--print', '%(live_status)j', '--print', '%(duration)j', url.href],
-        { env: environment(rt), track: true, timeout: 30000 });
+        { env: environment(rt), track: true, timeout: args.capture || urlLooksLive ? 75000 : 30000,
+          logPath: path.join(outputDir, 'verify.log') });
       const [title, thumbnail, liveStatus, duration] = metadata.stdout.trim().split(/\r?\n/).map(line => {
         try { return JSON.parse(line); } catch { return null; }
       });
@@ -489,7 +490,7 @@ function createMediaBackend(backendOptions) {
       info = {};
     }
     if (info.liveStatus === 'is_live' && args.capture) {
-      try { return await captureLive({ ...args, count: 5, seconds: 30 }); }
+      try { return await captureLive({ ...args, seconds: 60 }); }
       catch (error) {
         if (cancelled || shuttingDown || !['LIVE_NO_MOMENTS', 'LIVE_CAPTURE_FAILED'].includes(error.code)) throw error;
         status('Rechecking stream after capture ended');
@@ -527,7 +528,7 @@ function createMediaBackend(backendOptions) {
   }
   async function downloadReplayHighlights(rt, url, folder, duration, args) {
     const { replayWindows } = require('./replay-highlights.cjs');
-    const count = [5, 10].includes(Number(args.count)) ? Number(args.count) : 5;
+    const count = liveCaptureCount(args.count);
     const seconds = [30, 60].includes(Number(args.seconds)) ? Number(args.seconds) : 60;
     const status = payload => emit('youtube-download-progress', {
       percent: null, downloadedBytes: 0, totalBytes: null, speed: '', eta: '', liveMode: false, ...payload,
@@ -537,22 +538,27 @@ function createMediaBackend(backendOptions) {
     const runReplay = (flags, timeout, name) => run(rt.python, [...options, ...flags, url.href],
       { track: true, env: environment(rt), timeout, logPath: path.join(folder, name) });
     let transcript = '';
-    status({ stage: 'Reading replay captions' });
-    await runReplay(['--skip-download', '--write-subs', '--write-auto-subs', '--sub-format', 'vtt',
-      '--sub-langs', 'en,hi,en-orig,hi-orig', '-o', path.join(folder, 'captions.%(ext)s')], 35000, 'captions.log')
-      .catch(error => { if (cancelled || shuttingDown) throw error; });
-    for (const language of ['hi-orig', 'en-orig', 'hi', 'en']) {
-      transcript = await fsp.readFile(path.join(folder, `captions.${language}.vtt`), 'utf8').catch(() => '');
-      if (transcript) break;
+    if (!args.capture) {
+      status({ stage: 'Reading replay captions' });
+      await runReplay(['--skip-download', '--write-subs', '--write-auto-subs', '--sub-format', 'vtt',
+        '--sub-langs', 'en,hi,en-orig,hi-orig', '-o', path.join(folder, 'captions.%(ext)s')], 65000, 'captions.log')
+        .catch(error => { if (cancelled || shuttingDown) throw error; });
+      for (const language of ['hi-orig', 'en-orig', 'hi', 'en']) {
+        transcript = await fsp.readFile(path.join(folder, `captions.${language}.vtt`), 'utf8').catch(() => '');
+        if (transcript) break;
+      }
     }
     status({ stage: 'Checking replay chat for highlight spikes' });
     await runReplay(['--skip-download', '--write-subs', '--sub-langs', 'live_chat',
-      '-o', path.join(folder, 'chat.%(ext)s')], transcript ? 20000 : 60000, 'chat.log')
+      '-o', path.join(folder, 'chat.%(ext)s')], 75000, 'chat.log')
       .catch(error => { if (cancelled || shuttingDown) throw error; });
     const chatFile = path.join(folder, 'chat.live_chat.json');
     const chat = await fsp.readFile(chatFile, 'utf8').catch(() => fsp.readFile(chatFile + '.part', 'utf8')).catch(() => '');
-    const windows = replayWindows({ chat, transcript, starts: [], duration, count, seconds });
+    const windows = replayWindows({ chat, transcript, starts: [], duration, count, seconds, chatOnly: args.capture === true });
     if (!windows.length) {
+      if (args.capture) throw new Error(chat.trim()
+        ? 'No chat highlights found: Replay chat did not have a distinct spike with a complete 60-second window.'
+        : 'Replay chat unavailable: YouTube did not provide readable chat history for this replay.');
       if (!chat.trim() && !transcript.trim()) {
         throw new Error('Replay signals unavailable: YouTube did not provide readable replay chat or timestamped captions.');
       }
@@ -565,8 +571,9 @@ function createMediaBackend(backendOptions) {
       const output = path.join(folder, `capture-${String(index + 1).padStart(2, '0')}.mp4`);
       try {
         await runReplay(['--download-sections', `*${start}-${end}`, '--force-keyframes-at-cuts',
+          '--downloader-args', 'ffmpeg_o:-preset ultrafast',
           '--format', 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]',
-          '--merge-output-format', 'mp4', '-o', output], 120000, `window-${index + 1}.log`);
+          '--merge-output-format', 'mp4', '-o', output], 240000, `window-${index + 1}.log`);
         const info = await probe(output);
         if (!info.hasAudio || Math.abs(info.duration - (end - start)) >= 1) {
           throw new Error('YouTube did not return a complete video and audio window.');
@@ -580,17 +587,21 @@ function createMediaBackend(backendOptions) {
     }
     if (!saved) throw new Error(`Replay window download failed: ${failures[0] || 'Try different timestamps.'}`);
     const result = await assembleLiveProject(folder, { replay: true, status });
-    return { ...result, skipped: windows.length - saved + result.skipped };
+    return { ...result, requested: count, skipped: count - result.boundaries.length };
   }
   let liveCaptureFolder;
+  function liveCaptureCount(value) {
+    const count = Number(value ?? 5);
+    if (!Number.isInteger(count) || count < 1 || count > 10) throw new Error('Choose between 1 and 10 live clips.');
+    return count;
+  }
   async function captureLive(args) {
     let url;
     try { url = new URL(String(args.url || '')); } catch { throw new Error('Enter a valid YouTube live URL.'); }
     if (url.protocol !== 'https:' || !['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(url.hostname) || url.username || url.password) {
       throw new Error('Enter a valid YouTube live URL.');
     }
-    const count = Number(args.count), seconds = Number(args.seconds);
-    if (![5, 10].includes(count) || ![30, 60].includes(seconds)) throw new Error('Choose a supported capture count and duration.');
+    const count = liveCaptureCount(args.count), seconds = 60;
     if ((await backendOptions.freePlan?.status())?.remaining === 0) {
       throw new Error('You have used all 10 free YouTube links today. Try again tomorrow or upgrade.');
     }
@@ -646,7 +657,7 @@ function createMediaBackend(backendOptions) {
       }
     }
     await backendOptions.freePlan?.useLink();
-    return result;
+    return { ...result, requested: count, skipped: count - result.boundaries.length };
   }
   async function assembleLiveProject(folder, { seconds, replay, issue, forceNormalize = false, status = () => {} } = {}) {
     const rt = runtime();
@@ -762,7 +773,7 @@ function createMediaBackend(backendOptions) {
       }
     }
     if (!paths.length) throw new Error(warnings.join('\n') || 'No live moments intersect the selected trim range.');
-    return { paths, warnings, social_captions, failedClips: Math.max(0, requested - paths.length) };
+    return { paths, warnings: [...new Set(warnings)], social_captions, failedClips: Math.max(0, requested - paths.length) };
   }
   async function readJson(target) { try { return JSON.parse(await fsp.readFile(target, 'utf8')); } catch { return {}; } }
   function layersForClip(layers, clip, sourceOffset) {

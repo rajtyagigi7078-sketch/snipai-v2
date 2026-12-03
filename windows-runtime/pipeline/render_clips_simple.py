@@ -2061,7 +2061,7 @@ def main():
         )
 
         try:
-            if caption_template == "none":
+            if caption_template == "none" or moment.get("skip_captions") is True:
                 info = render_framed_source_clip(source, start, end, output, framing, encoder_info)
                 shutil.copyfile(info, output)
                 try:
