@@ -1,0 +1,75 @@
+name: Verify and publish packaged Snip AI v4 Mac Free
+on:
+  push:
+    branches:
+      - release-staging/v4.0.0-macos-free-verified
+permissions:
+  actions: read
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  RUN_ID: "47075114041"
+  SNIP_MAC_EDITION: free
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Obtain the already-built app and verify its offline report
+        shell: bash
+        env:
+          RUNNER_IMAGE: ${{ matrix.os }}
+          SNIP_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..60}; do
+            if gh run view "$RUN_ID" --json jobs --jq ".jobs[] | select(.name == \"validate ($RUNNER_IMAGE)\") | .steps[] | select(.name == \"Build Mac installers\") | .conclusion" | grep -qx success &&
+               gh run download "$RUN_ID" --name "macos-installer-$RUNNER_IMAGE" --dir original; then
+              break
+            fi
+            sleep 15
+          done
+          report="$(find original -name macos-e2e-report.json -type f)"
+          node -e 'const r=require("./"+process.argv[1]);if(!r.ok||r.arch!==process.argv[2]||r.results.length!==3)process.exit(1)' "$report" "$SNIP_ARCH"
+          bundle="$(find original -name "Snip-AI-Free-4.0.0-mac-$SNIP_ARCH.zip" -type f)"
+          mkdir -p release-mac/validated
+          ditto -x -k "$bundle" release-mac/validated
+      - name: Verify packaged Free workspace launch
+        run: node scripts/macos-launch-smoke.cjs
+  release:
+    needs: launch
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    timeout-minutes: 20
+    steps:
+      - name: Publish both verified Mac Free DMGs
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name macos-installer-macos-15 --dir arm
+          gh run download "$RUN_ID" --name macos-installer-macos-15-intel --dir intel
+          mkdir assets
+          cp "$(find arm -name Snip-AI-Free-4.0.0-mac-arm64.dmg -type f)" assets/
+          cp "$(find intel -name Snip-AI-Free-4.0.0-mac-x64.dmg -type f)" assets/
+          (cd assets && sha256sum *.dmg > SHA256SUMS-macos-free.txt)
+          cat > release-notes.md <<'NOTES'
+          Snip AI V4 Free for macOS. Choose Apple Silicon or Intel.
+
+          Free includes 15 Snip AI caption presets, 10 link imports and 10 generations per rolling 24 hours. Preview editing and additional caption styles require an upgrade.
+
+          Both builds passed native generation, export and packaged Free workspace launch on macOS runners. These images are not Apple-notarized.
+          NOTES
+          target="$(gh api "repos/$GH_REPO/commits/04ae6fa" --jq .sha)"
+          gh release create v4.0.0-macos-free assets/* --target "$target" --title 'Snip AI V4 Free · macOS' --notes-file release-notes.md --latest=false
