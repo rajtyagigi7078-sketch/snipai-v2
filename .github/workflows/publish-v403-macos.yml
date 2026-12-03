@@ -1,0 +1,60 @@
+name: Publish verified Snip AI 4.0.3 Mac installers
+on:
+  push:
+    branches: [release-staging/v4.0.3-macos-publish]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Paid
+            run: '47144183400'
+            target: 6d5e82c1162b960e377546859615c35c0de42343
+            prefix: Snip-AI
+            tag: v4.0.3-macos
+          - edition: Free
+            run: '47144201096'
+            target: 3de5430f2a383b5435ae943c99c7ad1de2a700c7
+            prefix: Snip-AI-Free
+            tag: v4.0.3-macos-free
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ matrix.run }}
+      TARGET: ${{ matrix.target }}
+      TAG: ${{ matrix.tag }}
+      EDITION: ${{ matrix.edition }}
+      PREFIX: ${{ matrix.prefix }}
+    steps:
+      - name: Verify native launch and build result
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$RUN_ID" --json headSha --jq .headSha)" = "$TARGET"
+          while [[ "$(gh run view "$RUN_ID" --json status --jq .status)" != completed ]]; do sleep 15; done
+          test "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = success
+      - name: Download and checksum verified installers
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name macos-installer-macos-15 --dir arm
+          gh run download "$RUN_ID" --name macos-installer-macos-15-intel --dir intel
+          mkdir assets
+          cp "$(find arm -name "$PREFIX-4.0.3-mac-arm64.dmg" -type f)" assets/
+          cp "$(find intel -name "$PREFIX-4.0.3-mac-x64.dmg" -type f)" assets/
+          cd assets
+          sha256sum *.dmg > SHA256SUMS-macos.txt
+      - name: Publish checked installers
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          Snip AI now checks for updates in Settings and downloads the matching macOS installer when a new version is available.
+
+          Both installers bundle the offline speech and video runtime and passed native launch and export checks. These builds are not signed with an Apple Developer ID or notarized.
+          NOTES
+          gh release create "$TAG" assets/* --target "$TARGET" --title "Snip AI 4.0.3 $EDITION for macOS" --notes-file release-notes.md --latest=false
+
