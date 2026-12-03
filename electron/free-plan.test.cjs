@@ -23,8 +23,8 @@ test('free link and generation limits survive restart and reset after 24 hours',
     const restarted = plan();
     assert.deepEqual(await restarted.status(), { paid: false, remaining: 0, generationsRemaining: 0 });
     now += 23 * 60 * 60 * 1000;
-    await assert.rejects(restarted.useLink(), /last 24 hours/);
-    await assert.rejects(restarted.useGeneration(), /last 24 hours/);
+    await assert.rejects(restarted.useLink(), /10 free link imports in the last 24 hours/);
+    await assert.rejects(restarted.useGeneration(), /10 free generations in the last 24 hours/);
     now += 60 * 60 * 1000;
     assert.deepEqual(await restarted.status(), { paid: false, remaining: 10, generationsRemaining: 10 });
     paid = true;
