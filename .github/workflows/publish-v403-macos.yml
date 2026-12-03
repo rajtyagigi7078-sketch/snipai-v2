@@ -1,7 +1,7 @@
-name: Publish verified Snip AI 4.0.3 Mac installers
+name: Stage verified Snip AI 4.0.3 Mac installers
 on:
   push:
-    branches: [release-staging/v4.0.3-macos-publish]
+    branches: [release-staging/v4.0.3-macos-stage]
 permissions:
   actions: read
   contents: write
@@ -56,5 +56,6 @@ jobs:
 
           Both installers bundle the offline speech and video runtime and passed native launch and export checks. These builds are not signed with an Apple Developer ID or notarized.
           NOTES
-          gh release create "$TAG" assets/* --target "$TARGET" --title "Snip AI 4.0.3 $EDITION for macOS" --notes-file release-notes.md --latest=false
+          gh release create "$TAG" assets/* --target "$TARGET" --title "Snip AI 4.0.3 $EDITION for macOS" --notes-file release-notes.md --draft
+
 
