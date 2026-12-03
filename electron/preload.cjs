@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const events = new Set(['pipeline-progress','youtube-download-progress','youtube-download-preview']);
+const events = new Set(['pipeline-progress','youtube-download-progress','youtube-download-preview','app-update-progress']);
 contextBridge.exposeInMainWorld('snipaiDesktop', {
   filePath: (file) => webUtils.getPathForFile(file),
   reportUiReady: (screen) => ipcRenderer.send('snipai:ui-ready', String(screen)),
