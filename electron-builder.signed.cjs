@@ -7,6 +7,7 @@ module.exports = {
   forceCodeSigning: true,
   win: {
     ...build.win,
+    signExts: ['!VC_redist.x64.exe'],
     ...(process.env.SNIPAI_CERTIFICATE_SUBJECT ? {
       signtoolOptions: { certificateSubjectName: process.env.SNIPAI_CERTIFICATE_SUBJECT }
     } : {})
