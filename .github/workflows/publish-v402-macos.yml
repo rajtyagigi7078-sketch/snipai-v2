@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh run view "$RUN_ID" --json headSha --jq .headSha)" = "$TARGET"
-          gh run watch "$RUN_ID" --exit-status --interval 15
+          while [[ "$(gh run view "$RUN_ID" --json status --jq .status)" != completed ]]; do sleep 15; done
           test "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = success
       - name: Download and checksum verified installers
         run: |
