@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 const require = createRequire(import.meta.url);
 const rootDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const packageMetadata = require(join(rootDir, 'package.json'));
-const freeEdition = process.platform === 'win32' && packageMetadata.snipFreeEdition === true;
+const freeEdition = packageMetadata.snipFreeEdition === true;
 const runtimeName = process.platform === 'darwin' ? 'macos-runtime' : 'windows-runtime';
 const runtimeRoot = app.isPackaged
   ? packageMetadata.snipExternalMacRuntime && process.platform === 'darwin'
@@ -111,7 +111,7 @@ app.whenReady().then(async()=>{
   backend = mediaModule.createMediaBackend({runtimeRoot,freePlan,preferGpu:packageMetadata.snipWindowsCompute === 'gpu',userData:app.getPath('userData'),downloads:app.getPath('downloads'),isSuspended:()=>systemSuspended,send:(event,payload)=>{if(win&&!win.isDestroyed())win.webContents.send(event,payload);}});
   ipcMain.handle('snipai:invoke',async(_event,command,args)=>{
     if(command==='get_free_plan') return freePlan ? freePlan.status() : null;
-    if(command==='activate_windows_license') return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
+    if(command==='activate_windows_license') return (process.platform === 'win32' || freeEdition) ? uninstallLicense().activate(args) : null;
     if(command==='reset_workspace'){
       await backend.cancel();
       log('User requested workspace recovery restart; saved media and activation preserved.');
@@ -135,7 +135,7 @@ app.whenReady().then(async()=>{
       return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
     }
     if(command==='clear_uninstall_license') {
-      if (process.platform === 'win32') await uninstallLicense().clear();
+      if (process.platform === 'win32' || freeEdition) await uninstallLicense().clear();
       return null;
     }
     if(command==='was_license_released') return existsSync(uninstallLicense().marker);

@@ -15,7 +15,7 @@ function createUninstallLicense(profile, encryption, request = fetch) {
   }
 
   async function save({key, deviceId, publishableKey}) {
-    if (!encryption.isEncryptionAvailable()) throw new Error('Windows credential protection is unavailable.');
+    if (!encryption.isEncryptionAvailable()) throw new Error('Device credential protection is unavailable.');
     validate({key, deviceId, publishableKey});
     const temp = credential + '.' + randomUUID();
     try {
@@ -29,7 +29,7 @@ function createUninstallLicense(profile, encryption, request = fetch) {
 
   async function activate(activation) {
     validate(activation);
-    if (!encryption.isEncryptionAvailable()) throw new Error('Windows credential protection is unavailable.');
+    if (!encryption.isEncryptionAvailable()) throw new Error('Device credential protection is unavailable.');
     const { key, deviceId, publishableKey } = activation;
     const response = await request(activationUrl, {
       method: 'POST',
