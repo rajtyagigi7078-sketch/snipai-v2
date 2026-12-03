@@ -42,7 +42,6 @@ html body #root .main-content .auto-clipping-workspace.video-loaded .remotion-cr
 .setup-tool-panel:not([data-tool=audio]) .setup-tool-content>.audio-language-picker,.setup-tool-panel:not([data-tool=audio]) .setup-tool-content>.audio-language-field{display:none!important}
 .setup-tool-panel:not([data-tool=transcript]) .clip-length-picker{display:none!important}
 .setup-tool-panel:not([data-tool=text]):not([data-tool=logo]) .generation-overlays{display:none!important}
-.setup-tool-panel[data-tool=text] .generation-addon:nth-child(2),.setup-tool-panel[data-tool=logo] .generation-addon:first-child{display:none!important}
 .setup-tool-panel .generation-hardware-status,.setup-tool-panel .generation-edit-note{display:none!important}
 html body #root .app-shell main.main-content .auto-clipping-workspace.video-loaded .options-grid .remotion-create-template-carousel .remotion-create-template-track{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-auto-flow:row!important;width:100%!important;gap:12px!important}
 html body #root .app-shell main.main-content .remotion-create-template-track>.remotion-create-template-card{width:100%!important;min-width:0!important;max-width:none!important;flex:none!important}

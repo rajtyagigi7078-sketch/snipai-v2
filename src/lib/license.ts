@@ -2,6 +2,13 @@ import { supabase, supabasePublishableKey } from "./supabase";
 
 const STATE_KEY = "snip-ai.store-license.v1";
 const DEVICE_KEY = "snip-ai.install-id.v1";
+export const UPGRADE_LABEL = "Unlock in just ₹99";
+export type FreePlan = { paid: boolean; remaining: number | null };
+export const isTypographyCaption = (theme: string) => theme.startsWith("capsnip:");
+
+export function getFreePlan() {
+  return window.snipaiDesktop?.invoke<FreePlan | null>("get_free_plan") ?? Promise.resolve(null);
+}
 
 export type LicenseState = { active: boolean; keyLast4?: string | null };
 
@@ -41,8 +48,16 @@ export async function activateLifetimeLicense(licenseKey: string) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20_000);
   try {
-    const { data, error } = await supabase.functions.invoke("store-activate-license", {
-      body: { product_slug: "snip-ai", license_key: key, device_id: deviceId() },
+    const device = deviceId();
+    const verified = await window.snipaiDesktop?.invoke<{ active: boolean; product_slug: string; key_last4: string } | null>(
+      "activate_windows_license", { key, deviceId: device, publishableKey: supabasePublishableKey },
+    ).catch(error => {
+      // Older desktop hosts only expose the original activation flow.
+      if (/unknown|unsupported/i.test(String(error)) && String(error).includes("activate_windows_license")) return null;
+      throw error;
+    });
+    const { data, error } = verified ? { data: verified, error: null } : await supabase.functions.invoke("store-activate-license", {
+      body: { product_slug: "snip-ai", license_key: key, device_id: device },
       signal: controller.signal,
     });
     if (error) {
@@ -52,7 +67,7 @@ export async function activateLifetimeLicense(licenseKey: string) {
     }
     if (!data?.active || data.product_slug !== "snip-ai") throw new Error(data?.error || "This key could not activate Snip AI.");
     const stored: StoredLicense = { active: true, productSlug: "snip-ai", keyLast4: String(data.key_last4 || key.slice(-4)), activatedAt: new Date().toISOString() };
-    await window.snipaiDesktop?.invoke('save_uninstall_license',{key,deviceId:deviceId(),publishableKey:supabasePublishableKey});
+    if (!verified) await window.snipaiDesktop?.invoke('save_uninstall_license',{key,deviceId:device,publishableKey:supabasePublishableKey});
     localStorage.setItem(STATE_KEY, JSON.stringify(stored));
     return data;
   } catch (error) {

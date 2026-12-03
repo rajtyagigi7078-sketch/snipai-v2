@@ -1,0 +1,78 @@
+'use strict';
+
+function timestamp(value) {
+  if (!/^\d+(?::[0-5]?\d){0,2}(?:\.\d+)?$/.test(value)) return NaN;
+  return value.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0);
+}
+
+function manualStarts(input, duration, count) {
+  const fields = String(input || '').split(',').map(value => value.trim()).filter(Boolean);
+  const starts = fields.map(timestamp);
+  if (starts.length > count || starts.some(start => !Number.isFinite(start) || start < 0 || start >= duration)) {
+    throw new Error('Enter up to ' + count + ' replay timestamps before the end of the video. Use HH:MM:SS or seconds.');
+  }
+  return starts;
+}
+
+function replayWindows({ chat, transcript, starts, duration, count, seconds }) {
+  const bins = new Map();
+  const bucket = time => {
+    const key = Math.floor(time / 10);
+    if (!bins.has(key)) bins.set(key, { key, chat: 0, words: 0, hook: false });
+    return bins.get(key);
+  };
+  if (!starts.length) {
+    for (const line of chat.split(/\r?\n/)) {
+      if (!line.includes('videoOffsetTimeMsec')) continue;
+      try {
+        const record = JSON.parse(line);
+        const actions = record.replayChatItemAction
+          ? [record.replayChatItemAction] : (record.actions || []).map(action => action.replayChatItemAction).filter(Boolean);
+        for (const action of actions) {
+          const time = Number(action.videoOffsetTimeMsec) / 1000;
+          if (Number.isFinite(time) && time >= 0 && time < duration) {
+            bucket(time).chat += action.actions.filter(item =>
+              item.addChatItemAction?.item?.liveChatTextMessageRenderer ||
+              item.addChatItemAction?.item?.liveChatPaidMessageRenderer).length;
+          }
+        }
+      } catch { /* Ignore malformed or incomplete chat records. */ }
+    }
+    const seen = new Map();
+    for (const block of transcript.split(/\r?\n\s*\r?\n/)) {
+      const match = block.match(/^((?:\d+:)?\d{2}:\d{2}\.\d{3})[ \t]+-->[^\r\n]*\r?\n([\s\S]+)/m);
+      if (!match) continue;
+      const time = timestamp(match[1]);
+      const phrase = match[2].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+      if (!phrase || !Number.isFinite(time) || time >= duration || time - (seen.get(phrase) ?? -Infinity) < 20) continue;
+      seen.set(phrase, time);
+      const signal = bucket(time);
+      signal.words += phrase.split(' ').length;
+      signal.hook ||= /[?!]|\b(?:wait|finally|watch this|can't believe|what happened|comeback|no way|ruk|dekho|kya)\b|अरे|देखो|क्या/iu.test(phrase);
+    }
+  }
+
+  const candidates = starts.length ? starts.map(time => ({ time, score: 1 })) : [...bins.values()].map(signal => {
+    let nearbyChat = 0;
+    for (let delta = -6; delta <= 6; delta++) {
+      if (delta) nearbyChat += bins.get(signal.key + delta)?.chat || 0;
+    }
+    const spike = signal.chat >= 3 ? Math.max(0, signal.chat / (2 + nearbyChat / 12) - 1) : 0;
+    return {
+      time: signal.key * 10 - (spike ? seconds / 3 : 4),
+      score: Math.min(10, spike) + (signal.words >= 4 ? Math.min(2, signal.words / 16) + Number(signal.hook) : 0),
+    };
+  }).filter(candidate => candidate.score > 0).sort((a, b) => b.score - a.score);
+  const selected = [];
+  const length = Math.min(duration, seconds);
+  for (const { time } of candidates) {
+    const start = starts.length ? time : Math.max(0, Math.min(time, duration - length));
+    const end = Math.min(duration, start + seconds);
+    if (end - start < 10 || selected.some(window => start < window.end && end > window.start)) continue;
+    selected.push({ start, end });
+    if (selected.length === count) break;
+  }
+  return selected.sort((a, b) => a.start - b.start);
+}
+
+module.exports = { manualStarts, replayWindows };

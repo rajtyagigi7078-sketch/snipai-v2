@@ -1,6 +1,22 @@
 import {useState,type CSSProperties} from 'react';
 import {Palette} from 'lucide-react';
 
+type SliderProps = { label: string; value: number; min: number; max: number; step?: number | "any"; onChange: (value: number) => void };
+
+export function ThinSlider({ label, value, min, max, step = 1, onChange }: SliderProps) {
+  const progress = 100 * Math.max(0, Math.min(1, (value - min) / (max - min)));
+  return <input aria-label={label} className="editor-thin-slider" type="range" min={min} max={max} step={step} value={value}
+    style={{ "--editor-slider-progress": `${progress}%` } as CSSProperties}
+    onChange={event => onChange(Number(event.target.value))} />;
+}
+
+export function SizeSlider({ unit = "", ...slider }: SliderProps & { unit?: string }) {
+  return <div className="editor-size-control">
+    <div className="ruler-heading"><span>{slider.label}</span><output>{Number(slider.value.toFixed(2))}{unit}</output></div>
+    <ThinSlider {...slider} />
+  </div>;
+}
+
 export function RulerSlider({label,value,min,max,step=1,onChange,unit=''}:{label:string;value:number;min:number;max:number;step?:number;onChange:(n:number)=>void;unit?:string}){
   const [hover,setHover]=useState<number|null>(null);
   const position=Math.max(0,Math.min(1,(value-min)/(max-min)));

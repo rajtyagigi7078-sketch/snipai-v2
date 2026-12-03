@@ -14,8 +14,7 @@ html body #root#root .preview-edit-workspace .snip-editor-shell{position:relativ
 html body #root#root .preview-edit-workspace .snip-editor-header{position:absolute!important;inset:0 0 auto!important;z-index:3!important;background:transparent!important;border:0!important;pointer-events:none!important;min-height:50px!important;padding:12px 16px!important}
 html body #root#root .preview-edit-workspace .snip-editor-header>div{pointer-events:auto}
 html body #root#root .preview-edit-workspace .snip-editor-content{height:100%!important}
-html body #root#root .preview-edit-workspace .snip-editor-controls{padding-top:64px!important}
-html body #root#root .preview-edit-workspace .clip-quality-card{top:64px!important;max-height:calc(100% - 76px);overflow:auto}
+html body #root#root .preview-edit-workspace .clip-quality-card{top:42px!important;max-height:calc(100% - 54px);overflow:auto}
 }
 html body #root#root .preview-edit-workspace .snip-editor-preview-column{padding:10px 12px!important;gap:6px!important}
 html body #root#root .preview-edit-workspace .snip-editor-stage{flex:1 1 0!important;min-height:0!important;width:100%!important;container-type:size!important}
@@ -153,7 +152,7 @@ html body #root#root :is(.primary-button,.primary-small,.generate-button,.export
 html body #root#root :is(.primary-button,.primary-small,.generate-button,.snip-editor-primary):hover:not(:disabled){background:linear-gradient(180deg,#3688ff,#2468fa)!important;box-shadow:0 0 18px #1260ff3a!important;filter:none!important}
 html body #root#root :is(.secondary-page-button,.ghost-page-button,.change-video-button,.settings-choice,.setup-tool-back,.gallery-back-button,.gallery-header-action-button,.gallery-select-button,.icon-button,.snip-editor-header button){min-height:32px!important;padding:7px 11px!important;background:#111925!important;color:#b5c1d8!important;border:1px solid #ffffff16!important;border-radius:7px!important;font-size:11px!important;box-shadow:inset 0 1px #ffffff05!important}
 html body #root#root :is(.settings-choice.selected,.format-button.selected,.clip-count-button.selected,.setup-tool-tabs button[aria-pressed=true]){background:linear-gradient(135deg,#173978,#122344)!important;color:#c0deff!important;border-color:#468bff99!important;box-shadow:inset 0 1px #a4ccff10,0 0 12px #236fff12!important}
-html body #root#root :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea){background:#080e1c!important;border:1px solid #26314b!important;color:#dce8ff!important;border-radius:7px!important;font-size:12px!important;min-height:34px!important;padding:8px 10px!important}
+html body #root#root :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea):not(.post-canvas-edit){background:#080e1c!important;border:1px solid #26314b!important;color:#dce8ff!important;border-radius:7px!important;font-size:12px!important;min-height:34px!important;padding:8px 10px!important}
 html body #root#root input::placeholder,html body #root#root textarea::placeholder{color:#64718b!important}
 html body #root#root :is(button,input,select,textarea):focus-visible{outline:1px solid #52b8ff!important;outline-offset:2px!important;box-shadow:var(--focus-ring)!important}
 html body #root#root :is(input[type=range],input[type=checkbox],meter){accent-color:#4685ff!important}
@@ -244,3 +243,17 @@ html body #root#root ::-webkit-scrollbar{width:6px;height:6px}.app-shell ::-webk
 @media(max-height:800px){html body #root#root .app-shell>main.main-content{padding:12px 16px!important}html body #root#root main.main-content>section.auto-clipping-workspace.video-loaded{height:calc(100dvh - 24px)!important;gap:8px!important}html body #root#root #snip-workspace.options-grid{gap:8px!important;grid-template-rows:minmax(0,1fr) 58px!important}html body #root#root #snip-workspace.options-grid .setup-tool-tabs{height:58px!important}html body #root#root .topbar h1{font-size:36px!important}html body #root#root .source-empty-state{min-height:190px!important;padding:16px!important}}
 @media(max-width:1200px){html body #root#root #snip-workspace.options-grid{grid-template-columns:minmax(280px,1fr) 270px 245px!important}html body #root#root .preview-clip-selector{width:140px!important;min-width:140px!important}html body #root#root .gallery-header-actions{flex-wrap:wrap!important}html body #root#root .settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 @media(prefers-reduced-motion:reduce){html body #root#root .sidebar .nav-item span{transition:none!important}}
+
+html body #root#root .app-shell .gallery-view .gallery-header {
+  margin:0!important;padding:0 0 6px!important;gap:8px!important;
+  align-items:baseline;justify-content:space-between;flex-wrap:wrap;
+}
+html body #root#root .app-shell .gallery-view .gallery-header h1 {
+  font-size:clamp(18px,1.5vw,23px)!important;margin:0!important;
+}
+.gallery-generation-timing {margin:0;font-size:11px;color:#9bb2ce}
+html body #root#root .preview-edit-workspace .snip-editor-header > div:first-child {
+  display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;
+}
+html body #root#root .preview-edit-workspace .snip-editor-header h2 {margin:0!important}
+html body #root#root .preview-edit-workspace .snip-editor-controls {padding-top:12px!important}

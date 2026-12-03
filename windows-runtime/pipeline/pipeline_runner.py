@@ -421,6 +421,7 @@ def fail(message):
     print("SNIP AI PIPELINE ERROR")
     print("=" * 72)
     print(message)
+    print("SNIP_GENERATION_ERROR: " + str(message).splitlines()[0], flush=True)
     print("=" * 72)
 
     sys.exit(1)
@@ -1255,18 +1256,53 @@ def select_progressively(video, duration, language, count):
     cache_dir = Path(os.environ.get("SNIP_AI_TRANSCRIPT_CACHE_DIR", str(HOME_DIR / ".snip-ai" / "transcript-cache")))
     cache_source = os.environ.get("SNIP_AI_SCAN_SOURCE") or video
     range_key = os.environ.get("SNIP_AI_SCAN_RANGE", "")
-    audio_cache = cache_path_for(cache_source, language + range_key, cache_dir).with_suffix(".w1")
+    audio_cache = cache_path_for(cache_source, language + range_key, cache_dir).with_suffix(".w2")
     audio_cache.mkdir(parents=True, exist_ok=True)
     history_path = cache_path_for(cache_source, "clip-history" + range_key, cache_dir).with_suffix(".ranges.json")
     history_path = windows_long_path(history_path)
-    history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else []
+    history = []
+    try:
+        history = json.loads(history_path.read_text(encoding="utf-8"))
+        if not isinstance(history, list) or any(
+            not isinstance(item, list) or len(item) != 2 or
+            not all(isinstance(value, (int, float)) and value >= 0 and value < float("inf") for value in item) or
+            item[1] <= item[0] for item in history
+        ):
+            raise ValueError("Invalid clip history")
+    except FileNotFoundError:
+        pass
+    except (ValueError, UnicodeError):
+        history = []
+        try:
+            backup = history_path.with_name(f"{history_path.name}.{time.time_ns()}.invalid")
+            os.replace(history_path, backup)
+            print("SNIP_GENERATION_WARNING: Previous clip history was unreadable. A backup was kept and this run recovered.", flush=True)
+        except OSError:
+            history_path = None
+            print("SNIP_GENERATION_WARNING: Previous clip history could not be backed up. This run continued without saving clip history.", flush=True)
+    except OSError:
+        history_path = None
+        print("SNIP_GENERATION_WARNING: Previous clip history could not be read. This run continued without saving clip history.", flush=True)
+    allow_reuse = os.environ.get("SNIP_AI_ALLOW_CLIP_REUSE") == "1"
+    excluded_history = [] if allow_reuse else history
     desired = requested_duration(os.environ.get("SNIP_AI_CLIP_DURATION_SECONDS"))
     window_size = max(75, (desired or 0) + 20)
     selected, segments = [], []
     fallback = []
+    live_fallback = []
+    live_mode = os.environ.get("SNIP_AI_LIVE_WINDOW") == "1"
     scanned = 0.0
     fresh_audio = 0.0
-    chunks = [(i * duration / count, (i + 1) * duration / count) for i in range(count)]
+    minimum_span = desired or 10
+    if duration + .001 < minimum_span:
+        fail(f"INPUT_TOO_SHORT: The selected video range needs at least {minimum_span} seconds. Choose a longer range or a shorter clip length.")
+    section_count = min(count, max(1, int((duration + .001) // minimum_span)))
+    if section_count < count:
+        print(f"SNIP_GENERATION_WARNING: This video range fits up to {section_count} non-overlapping clips at the selected length.", flush=True)
+    chunks = [(i * duration / section_count, (i + 1) * duration / section_count) for i in range(section_count)]
+    seen_words = False
+    seen_speech = False
+    blocked_by_history = False
     cursors = [start for start, _ in chunks]
 
     def overlaps(candidate, interval):
@@ -1285,18 +1321,23 @@ def select_progressively(video, duration, language, count):
                              "end": segment["end"] + offset, "words": words})
 
     def pick(index):
-        nonlocal scanned, fresh_audio
+        nonlocal scanned, fresh_audio, seen_words, seen_speech, blocked_by_history
         _, limit = chunks[index]
         while cursors[index] < limit:
             start = cursors[index]
             end = min(limit, start + window_size)
             cursors[index] = limit if end == limit else end - 20
-            if end - start < (desired or 10):
+            if end - start + .001 < minimum_span:
                 continue
             span = end - start
             cached = audio_cache / f"{start:.6f}-{end:.6f}.json"
-            print(f"SNIP_PROGRESSIVE: section {index + 1}/{count}, {start:.0f}–{end:.0f}s, {len(selected)}/{count} clips found", flush=True)
-            if not cached.exists():
+            print(f"SNIP_PROGRESSIVE: section {index + 1}/{section_count}, {start:.0f}–{end:.0f}s, {len(selected)}/{count} clips found", flush=True)
+            transcript_path = cached
+            try:
+                transcript = json.loads(cached.read_text(encoding="utf-8"))
+                if not isinstance(transcript, dict) or not isinstance(transcript.get("segments"), list):
+                    raise ValueError("Invalid transcript cache format")
+            except (OSError, ValueError):
                 audio = WORK_DIR / "scan-window.wav"
                 local = WORK_DIR / "scan-window.json"
                 local.unlink(missing_ok=True)
@@ -1304,44 +1345,109 @@ def select_progressively(video, duration, language, count):
                              "-t", str(span), "-vn", "-ac", "1", "-ar", "16000", audio], "EXTRACT AUDIO WINDOW")
                 PROCESS_ENV["SNIP_AI_TRANSCRIPT_PATH"] = str(local)
                 run_command([WHISPER_PYTHON, WHISPER_SCRIPT, audio, language], "WHISPER TRANSCRIPTION")
-                temporary = cached.with_suffix(".tmp")
-                shutil.copyfile(local, temporary)
-                os.replace(temporary, cached)
+                transcript = json.loads(local.read_text(encoding="utf-8"))
+                transcript_path = local
+                with tempfile.NamedTemporaryFile(dir=cached.parent, suffix=".tmp", delete=False) as staged:
+                    temporary = Path(staged.name)
+                try:
+                    shutil.copyfile(local, temporary)
+                    os.replace(temporary, cached)
+                finally:
+                    temporary.unlink(missing_ok=True)
                 audio.unlink(missing_ok=True)
                 fresh_audio += span
-                transcript_path = cached if cached.exists() else local
-            else:
-                transcript_path = cached
             scanned += span
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            seen_speech |= transcript.get("transcription_status") == "no_words" or bool(transcript.get("segments"))
             if not transcript.get("segments"):
                 continue
+            seen_words = True
             transcript["duration"] = span
+            if live_mode:
+                words = [word for item in transcript["segments"] for word in item.get("words", [])]
+                def spoken(word):
+                    return word.get("word", word.get("text", "")).strip()
+
+                def ends_sentence(word):
+                    return spoken(word).rstrip('"\'”’').endswith((".", "!", "?"))
+
+                for i, word in enumerate(words):
+                    label = spoken(word).lower().strip(",.!?")
+                    if i and not ends_sentence(words[i - 1]) and word["start"] - words[i - 1]["end"] < .45:
+                        continue
+                    if label in {"and", "but", "or", "because", "which", "that", "then", "as", "with"}:
+                        continue
+                    first = max(0, word["start"] - .16)
+                    for j in range(i + 3, len(words)):
+                        last_word = words[j]
+                        raw_last = last_word["end"]
+                        length = raw_last - first
+                        if length > 32:
+                            break
+                        if length < 12:
+                            continue
+                        pause = words[j + 1]["start"] - raw_last if j + 1 < len(words) else span - raw_last
+                        terminal = spoken(last_word).lower().strip(",.!?")
+                        if terminal in {"and", "but", "or", "because", "which", "that", "then", "as", "with", "the", "to", "a", "of"}:
+                            continue
+                        if not ends_sentence(last_word) and (pause < .65 or terminal in {"get", "take", "make", "have", "got", "do", "say", "see", "give", "want"}):
+                            continue
+                        if desired and not desired - 1.0 <= length <= desired:
+                            continue
+                        chosen = words[i:j + 1]
+                        if len(chosen) < 9:
+                            continue
+                        voice = sum(max(0, item["end"] - item["start"]) for item in chosen)
+                        if voice / length < .30:
+                            continue
+                        opener = " ".join(spoken(item) for item in chosen[:8]).lower()
+                        ending = spoken(last_word)
+                        clear_opening = label in {"give", "watch", "look", "wait", "stop", "hold", "never", "get"}
+                        states_intent = any(phrase in opener for phrase in ("i'm gonna", "we're gonna", "i just", "i have to", "we need"))
+                        score = (min(len(chosen), 52) * .15 + voice / length * 8
+                                 + (5 if ends_sentence(last_word) else 0)
+                                 + (2 if "?" in opener or "!" in opener else 0)
+                                 + (4 if clear_opening else 0) + (3 if states_intent else 0)
+                                 + (2 if i == 0 and states_intent else 0)
+                                 + (1.5 if label not in {"okay", "so", "well", "um", "uh", "yeah", "all"} else -1)
+                                 + (1 if ending.endswith(("!", "?")) else 0) - abs(length - 20) * .22)
+                        last = first + desired if desired else min(span, raw_last + min(.22, max(0, pause)))
+                        if last > span:
+                            continue
+                        clip = {"start": round(start + first, 3), "end": round(start + last, 3),
+                                "score": score, "text": " ".join(spoken(item) for item in chosen),
+                                "selection_tier": "live_transcript"}
+                        live_fallback.append((clip, transcript, start))
             STORY_EVENT_MAP_FILE.unlink(missing_ok=True)
             run_story_event_map(transcript_path, language, allow_empty=True)
             moments = json.loads(STORY_EVENT_MAP_FILE.read_text(encoding="utf-8")).get("moments", [])
             for moment in sorted(fit_moments(moments, desired, transcript), key=lambda m: m["score"], reverse=True):
                 clip = {**moment, "start": round(moment["start"] + start, 3),
                         "end": round(moment["end"] + start, 3)}
-                used = history + [[m["start"], m["end"]] for m in selected]
-                if any(overlaps(clip, interval) for interval in used):
+                if live_mode and live_fallback:
                     continue
                 if clip["end"] > limit + .001:
                     continue
-                if moment["score"] < 12:
-                    if moment["score"] >= 8 and len(str(moment.get("text", "")).split()) >= 12:
-                        fallback.append((clip, transcript, start))
+                is_primary = moment["score"] >= 12
+                if not is_primary and (moment["score"] < 8 or len(str(moment.get("text", "")).split()) < 12):
+                    continue
+                if any(overlaps(clip, interval) for interval in excluded_history):
+                    blocked_by_history = True
+                    continue
+                if any(overlaps(clip, (m["start"], m["end"])) for m in selected):
+                    continue
+                if not is_primary:
+                    fallback.append((clip, transcript, start))
                     continue
                 accept(clip, transcript, start)
                 cursors[index] = start
                 return True
         return False
 
-    for index in range(count):
+    for index in range(section_count):
         pick(index)
     while len(selected) < count:
         previous = len(selected)
-        for index in range(count):
+        for index in range(section_count):
             if len(selected) == count:
                 break
             pick(index)
@@ -1350,9 +1456,14 @@ def select_progressively(video, duration, language, count):
     for clip, transcript, start in sorted(fallback, key=lambda entry: entry[0]["score"], reverse=True):
         if len(selected) == count:
             break
-        used = history + [[m["start"], m["end"]] for m in selected]
+        used = excluded_history + [[m["start"], m["end"]] for m in selected]
         if not any(overlaps(clip, interval) for interval in used):
             accept({**clip, "selection_tier": "fallback"}, transcript, start)
+    if not selected and live_fallback:
+        eligible = [entry for entry in live_fallback if not any(overlaps(entry[0], interval) for interval in excluded_history)]
+        if eligible:
+            accept(*max(eligible, key=lambda entry: entry[0]["score"]))
+            print("SNIP_GENERATION_WARNING: A live moment used a cut aligned to the transcript.", flush=True)
     transcript_path = WORK_DIR / "transcript.json"
     segments.sort(key=lambda segment: segment["start"])
     transcript_path.write_text(json.dumps({"duration": duration, "segments": segments}), encoding="utf-8")
@@ -1360,6 +1471,14 @@ def select_progressively(video, duration, language, count):
     SELECTED_GENERATION_FILE.write_text(json.dumps({"video": str(video), "clips": selected,
         "transcript": str(transcript_path), "requested_count": count}), encoding="utf-8")
     print(f"SNIP_PROGRESSIVE_SUMMARY: {len(selected)}/{count} clips, {fresh_audio:.1f}s fresh transcription, {scanned:.1f}s scanned", flush=True)
+    if not selected:
+        if blocked_by_history:
+            fail("ASR_NO_UNUSED: All suitable moments were already used for this video range. Allow reused moments or choose a different trim range.")
+        if not seen_words:
+            if seen_speech:
+                fail("ASR_NO_WORDS: Speech was present, but the selected language did not produce reliable words.")
+            fail("ASR_NO_SPEECH: No clear spoken voice was detected in the scanned range.")
+        fail("ASR_NO_MOMENTS: Speech was transcribed, but no usable clip matched these settings. Try Auto length or choose a different range.")
     return history_path, history, selected
 
 
@@ -1426,7 +1545,7 @@ def main():
         if len(sys.argv) >= 7
         else "hinglish"
     )
-    if audio_language not in {"english", "hinglish", "hindi", "spanish", "french", "german", "tamil", "telugu", "bengali", "marathi", "gujarati", "punjabi", "kannada", "malayalam"}:
+    if audio_language not in {"english", "hinglish", "hindi", "spanish", "portuguese", "french", "german", "tamil", "telugu", "bengali", "marathi", "gujarati", "punjabi", "kannada", "malayalam"}:
         fail("Unsupported audio language. Choose one of the languages shown in the app.")
 
     allowed_caption_templates = {
@@ -1580,7 +1699,10 @@ def main():
         "faster_whisper_device", "cuda" if transcription_hardware.get("device") == "cuda" else "cpu"
     )
     PROCESS_ENV["SNIP_AI_SWIFT_DEVICE"] = transcription_hardware.get("swift_device", "cpu")
-    PROCESS_ENV["SNIP_AI_VIDEO_ENCODER"] = hardware["video"]["mode"]
+    PROCESS_ENV["SNIP_AI_VIDEO_ENCODER"] = (
+        "auto" if os.name == "nt" and os.environ.get("SNIP_AI_PREFER_GPU") == "1"
+        else hardware["video"]["mode"]
+    )
 
     duration = get_video_duration(
         video_path
@@ -1597,8 +1719,6 @@ def main():
 
     if os.environ.get("SNIP_AI_PROGRESSIVE") == "1":
         history_path, history, selected = select_progressively(video_path, duration, audio_language, requested_clips)
-        if not selected:
-            fail("No unused clips met the quality threshold. Try another range or audio language.")
         run_renderer(framing, caption_template, different_captions)
         outputs = collect_outputs()
         # Filenames keep the original selection index even if a clip fails.
@@ -1609,11 +1729,15 @@ def main():
         }
         if len(completed) != len(selected):
             print(f"Partial render: {len(completed)}/{len(selected)} clips completed.", flush=True)
-        save_clip_history(history_path, history + [
-            [moment["start"], moment["end"]]
-            for index, moment in enumerate(selected, 1)
-            if index in completed
-        ])
+        if history_path is not None:
+            try:
+                save_clip_history(history_path, history + [
+                    [moment["start"], moment["end"]]
+                    for index, moment in enumerate(selected, 1)
+                    if index in completed
+                ])
+            except OSError:
+                print("SNIP_GENERATION_WARNING: Clips were saved, but clip history could not be updated. A future run may select the same moments.", flush=True)
         return
 
     transcript_path, transcript_cache = prepare_transcript(

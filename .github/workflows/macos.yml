@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v3.5.0-mac-build]
+    branches: [release/v4.0.0-mac-build]
 permissions:
   contents: read
 concurrency:

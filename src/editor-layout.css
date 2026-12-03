@@ -22,7 +22,6 @@ html body #root #snip-workspace .caption-engine-preview{height:150px!important;m
 html body #root #snip-workspace .caption-engine-preview-video{height:150px!important;min-height:150px!important;top:0!important;left:0!important}
 html body #root #snip-workspace .setup-tool-panel:not([data-tool=transcript]) .clip-length-picker{display:none!important}
 html body #root #snip-workspace .setup-tool-panel:not([data-tool=text]):not([data-tool=logo]) .generation-overlays{display:none!important}
-html body #root #snip-workspace .setup-tool-panel[data-tool=text] .generation-addon:nth-child(2),html body #root #snip-workspace .setup-tool-panel[data-tool=logo] .generation-addon:first-child{display:none!important}
 html body #root #snip-workspace .generation-hardware-status,html body #root #snip-workspace .generation-edit-note{display:none!important}
 html body #root .auto-clipping-workspace.video-loaded>.drop-zone{position:relative!important;padding-right:calc(50% - 130px)!important}
 html body #root .auto-clipping-workspace.video-loaded>.drop-zone .change-video-button{position:absolute!important;left:54%!important;right:auto!important;top:50%!important;transform:translateY(-50%)!important;margin:0!important;white-space:nowrap!important}

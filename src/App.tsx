@@ -4,14 +4,7 @@ import RecoveryPanel from './RecoveryPanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
-function PreviewPlayer({src,onMetadata}:{src:string;onMetadata:(duration:number)=>void}) {
-  const ref=useRef<HTMLVideoElement>(null); const [duration,setDuration]=useState(0); const [time,setTime]=useState(0); const [playing,setPlaying]=useState(false);
-  const seek=(value:number)=>{const v=ref.current;if(!v)return;const next=Math.max(0,Math.min(duration,value));v.currentTime=next;setTime(next)};
-  return <div className="snip-preview-player"><video ref={ref} src={src} preload="auto" playsInline onLoadedMetadata={e=>{const d=Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0;setDuration(d);onMetadata(d)}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} /><div className="snip-player-controls"><button type="button" onClick={()=>seek(time-10)}>-10s</button><button type="button" className="snip-player-play" onClick={()=>{const v=ref.current;if(!v)return;if(v.paused)void v.play();else v.pause()}}>{playing?'Pause':'Play'}</button><button type="button" onClick={()=>seek(time+10)}>+10s</button><input aria-label="Seek video" type="range" min="0" max={duration||1} step=".05" value={Math.min(time,duration||1)} onChange={e=>seek(Number(e.target.value))}/><span>{time.toFixed(1)} / {duration.toFixed(1)}s</span></div></div>;
-}
-
 import {
-  ArrowLeft,
   ArrowRight,
   BadgeDollarSign,
   Captions,
@@ -29,6 +22,7 @@ import {
   LayoutTemplate,
   Link2,
   LoaderCircle,
+  LockKeyhole,
   Play,
   RotateCcw,
   Scissors,
@@ -46,18 +40,21 @@ import { convertFileSrc, invoke, listen, openPath, open } from "./lib/desktop";
 
 import LicenseActivation from "./LicenseActivation";
 import ClipEditor from "./editor/ClipEditor";
-import {RulerSlider} from './editor/EditorControls';
 import DeviceLogout from "./DeviceLogout";
 import { pipelineStageFromLine, generationErrorMessage, captionBatchProgress, type CaptionBatchProgress } from "./lib/pipelineStatus";
 import RenderProgress from './RenderProgress';
 import GenerationComplete from './GenerationComplete';
 import ReportIssueButton from './ReportIssueButton';
 import { CAPSNIP_TYPOGRAPHY_THEMES } from "./editor/capsnipTypography";
+import { isTypographyCaption, UPGRADE_LABEL, type FreePlan } from "./lib/license";
 import "./NextTheme.css";
 import "./Redesign.css";
 import "./Version14Workspace.css";
 import "./CompactWorkspace.css";
 import {SplitScreen, type CropRegion} from './SplitScreen';
+import SourceTimeline, { type SourceLayers, type SourceLayerTool } from "./editor/SourceTimeline";
+import { PostTemplateFrame, PostTemplateSettings } from "./editor/PostTemplates";
+import type { PostTemplate } from "./editor/editorModel";
 
 const CaptionThemePreview = lazy(() => import("./CaptionThemePreview"));
 
@@ -65,7 +62,7 @@ type Format = "1:1" | "16:9" | "9:16";
 
 const AUDIO_LANGUAGES = [
   ["hinglish", "Hinglish (Hindi + English)"], ["english", "English"],
-  ["hindi", "Hindi"], ["spanish", "Spanish"], ["french", "French"],
+  ["hindi", "Hindi"], ["spanish", "Spanish"], ["portuguese", "Portuguese"], ["french", "French"],
   ["german", "German"], ["tamil", "Tamil"], ["telugu", "Telugu"],
   ["bengali", "Bengali"], ["marathi", "Marathi"], ["gujarati", "Gujarati"],
   ["punjabi", "Punjabi"], ["kannada", "Kannada"], ["malayalam", "Malayalam"],
@@ -312,15 +309,6 @@ function LocalVideoPreview({
   );
 }
 
-const downloadAnimationStyle = `
-@keyframes snipDownloadPulse {
-  0% { transform: translateX(-180%); opacity: 0.35; }
-  50% { transform: translateX(120%); opacity: 1; }
-  100% { transform: translateX(280%); opacity: 0.35; }
-}
-`;
-
-
 type WorkspacePage = "auto-clipping" | "history" | "settings";
 type GenerationRecord = {
   id: string;
@@ -338,6 +326,7 @@ type GeneratedClipsResult = {
   paths: string[];
   social_captions: string[];
   failedClips?: number;
+  warnings?: string[];
 };
 
 type HardwareProfile = {
@@ -441,6 +430,8 @@ export function SettingsPage({
   hardwareProfileError,
   onRedetectHardware,
   onReset,
+  freePlan,
+  onUpgrade,
 }: {
   defaultFormat: Format;
   setDefaultFormat: (value: Format) => void;
@@ -451,6 +442,8 @@ export function SettingsPage({
   hardwareProfileError: string;
   onRedetectHardware: () => void;
   onReset: () => void;
+  freePlan?: FreePlan | null;
+  onUpgrade?: () => void;
 }) {
   return (
     <section className="workspace-page settings-page">
@@ -507,7 +500,11 @@ export function SettingsPage({
         </div>
       </div>
 
-      <LicenseActivation />
+      {freePlan ? <div className="settings-card license-settings-card">
+        <strong>Snip AI Free</strong>
+        <p>15 caption styles · {freePlan.remaining} of 10 YouTube links left today</p>
+        <button type="button" className="settings-choice" onClick={onUpgrade}>{UPGRADE_LABEL}</button>
+      </div> : <LicenseActivation />}
 
       {hardwareProfileError && <RecoveryPanel title="Hardware check needs attention" message={hardwareProfileError}/>}
       <div className="settings-footer"><span><ShieldCheck size={14} /> Settings are stored locally on this device.</span><button type="button" className="ghost-page-button" onClick={onReset}>Reset defaults</button></div>
@@ -515,7 +512,7 @@ export function SettingsPage({
   );
 }
 
-function App() {
+function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePlan | null; onUpgrade?: () => void; onRefreshPlan?: () => Promise<void> }) {
   const [editingClip, setEditingClip] = useState<string | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
@@ -544,8 +541,13 @@ function App() {
   }, [refreshHardwareProfile]);
 
   const [splitEnabled,setSplitEnabled]=useState(false);
-  const [setupTool,setSetupTool]=useState('frame');
-  const [splitRegions,setSplitRegions]=useState<CropRegion[]>([{x:0,y:0,w:.4,h:.5},{x:0,y:.3,w:1,h:.7}]);
+  const [setupTool, setSetupTool] = useState<"frame" | "audio" | "transcript" | "text" | "logo" | "captions" | "templates">("frame");
+  const [postTemplate, setPostTemplate] = useState<PostTemplate>();
+  const [frameTool, setFrameTool] = useState<"format" | "split" | "pip" | "overlay">("format");
+  const sourceLayerTool = setupTool === "audio" ? "audio" : setupTool === "frame" && (frameTool === "pip" || frameTool === "overlay") ? frameTool : null;
+  const [sourceControlsHost, setSourceControlsHost] = useState<HTMLDivElement | null>(null);
+  const [sourceTimelineHost, setSourceTimelineHost] = useState<HTMLDivElement | null>(null);
+  const [splitRegions,setSplitRegions]=useState<CropRegion[]>([]);
   const [format, setFormat] = useState<Format>(() => {
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -556,6 +558,9 @@ function App() {
     }
   });
   const [template, setTemplate] = useState<CaptionThemeName>("pop");
+  useEffect(() => {
+    if (freePlan && isTypographyCaption(template)) setTemplate("pop");
+  }, [freePlan, template]);
   const [audioLanguage, setAudioLanguage] = useState<AudioLanguage>("hinglish");
   const [differentCaptions] = useState(() => {
     try {
@@ -569,6 +574,10 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [youtubeLink, setYoutubeLink] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
+  const liveCount = 5;
+  const [finishingLive, setFinishingLive] = useState(false);
+  const [liveBoundaries, setLiveBoundaries] = useState<number[]>([]);
   const [downloadPreview, setDownloadPreview] = useState<{ title: string; thumbnail: string } | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<{
     percent: number | null;
@@ -577,6 +586,8 @@ function App() {
     speed: string;
     eta: string;
     stage: string;
+      savedMoments?: number;
+      acceptingMoments?: boolean;
   }>({ percent: null, downloadedBytes: 0, totalBytes: null, speed: "", eta: "", stage: "Connecting to YouTube" });
   const downloadInFlightRef = useRef(false);
   const cancelDownloadRef = useRef(false);
@@ -586,6 +597,7 @@ function App() {
   const [videoDuration, setVideoDuration] = useState(0);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
+  const [sourceLayers, setSourceLayers] = useState<SourceLayers>({});
   const [youtubeVideoSelected, setYoutubeVideoSelected] = useState(false);
   const videoPathRef = useRef("");
 
@@ -600,16 +612,22 @@ function App() {
       speed: string;
       eta: string;
       stage: string;
+      savedMoments?: number;
+      acceptingMoments?: boolean;
+      liveMode?: boolean;
     }>("youtube-download-progress", (event) => {
       if (!active) return;
       const p = event.payload;
+      if (p.liveMode !== undefined) setLiveMode(p.liveMode);
       setDownloadProgress({
         percent: typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null,
         downloadedBytes: Number(p.downloadedBytes) || 0,
         totalBytes: typeof p.totalBytes === "number" ? p.totalBytes : null,
         speed: p.speed || "",
         eta: p.eta || "",
-        stage: p.stage || "Downloading video"
+        stage: p.stage || "Downloading video",
+        savedMoments: p.savedMoments,
+        acceptingMoments: p.acceptingMoments
       });
     }).then((stop) => {
       if (active) unlistenProgress = stop;
@@ -651,6 +669,7 @@ function App() {
   const [estimatedFinish, setEstimatedFinish] = useState<number | null>(null);
   const renderStartedAt = useRef<number | null>(null);
   const renderClipCount = useRef(0);
+  const liveBatchActive = useRef(false);
   const renderedClipIds = useRef(new Set<string>());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
@@ -672,8 +691,10 @@ function App() {
   const [errorMessage, setErrorMessage] = useState("");
   const [generationError, setGenerationError] = useState("");
   const [failedClips, setFailedClips] = useState(0);
+  const [generationWarnings, setGenerationWarnings] = useState<string[]>([]);
   const [showGallery, setShowGallery] = useState(false);
-  useEffect(() => { setEditingClip(showGallery ? outputPaths[0] ?? null : null); setEditorDirty(false); }, [showGallery]);
+  const [showImport, setShowImport] = useState(false);
+  const showAppearance = Boolean(videoPath) && !showImport;
   const [outputKind, setOutputKind] = useState<"clips" | "caption">("clips");
   const activeProcessingStages = processingStages;
   const [playingClip, setPlayingClip] = useState<number | null>(
@@ -734,6 +755,17 @@ function App() {
     void listen<string>("pipeline-progress", (event) => {
       const message = event.payload.trim();
       if (!message) return;
+      if (message.startsWith("SNIP_LIVE_BATCH:")) {
+        const batch = JSON.parse(message.slice("SNIP_LIVE_BATCH:".length));
+        liveBatchActive.current = true;
+        const elapsed = (performance.now() - processingStarted.current) / 1000;
+        setProcessingStage(2);
+        setProcessingProgress(previous => Math.max(previous, 8 + Math.round(85 * batch.attempt / batch.total)));
+        setEstimatedFinish(batch.attempt > 0 ? elapsed + (batch.total - batch.attempt) * elapsed / batch.attempt : null);
+        setProcessingDetail(`Live moment ${batch.moment} · ${batch.completed}/${batch.requested} clips ready`);
+        return;
+      }
+      if (liveBatchActive.current) return;
       const scan = message.match(/^SNIP_PROGRESSIVE: section (\d+)\/(\d+), .*?, (\d+)\/\d+ clips found$/);
       if (scan) {
         const found = Number(scan[3]);
@@ -811,6 +843,7 @@ function App() {
   // ----------------------------------------------------------
   const navigateTo = (page: WorkspacePage) => {
     if (isProcessing) return;
+    if (showGallery && !canLeavePreview()) return;
     setShowGallery(false);
     setProcessingComplete(false);
     setWorkspacePage(page);
@@ -824,13 +857,15 @@ function App() {
     setVideoName(record.videoName);
     setFormat(record.format);
     setTemplate(
-      isCaptionThemeName(record.template)
+      isCaptionThemeName(record.template) && (!freePlan || !isTypographyCaption(record.template))
         ? record.template
         : "pop",
     );
     setOutputKind(record.kind === "caption" ? "caption" : "clips");
     setWorkspacePage("auto-clipping");
     setShowGallery(true);
+    setEditingClip(record.paths[0]);
+    setEditorDirty(false);
     setProcessingComplete(false);
     setPlayingClip(null);
     setSelectedClips(new Set(record.paths.map((_, index) => index)));
@@ -870,13 +905,26 @@ function App() {
       return;
     }
 
+    setLiveBoundaries([]);
+    if (window.snipaiDesktop && getFileName(path).toLowerCase() === "captured live moments.mp4") {
+      void invoke<number[] | null>("read_live_project", { path }).then(boundaries => {
+        if (videoPathRef.current !== path || !boundaries?.length) return;
+        setLiveBoundaries(boundaries);
+        setRequestedClips(boundaries.length);
+      }).catch(error => {
+        if (videoPathRef.current === path) setErrorMessage(String(error));
+      });
+    }
     setVideoName(getFileName(path));
     setYoutubeVideoSelected(downloadedFromYoutube);
     videoPathRef.current = path;
     setVideoPath(path);
+    setShowImport(false);
     setVideoDuration(0);
     setTrimStart(0);
     setTrimEnd(0);
+    setSourceLayers({});
+    setSplitRegions([]);
     setYoutubeLink("");
     setProcessingComplete(false);
     setOutputPaths([]);
@@ -947,7 +995,7 @@ function App() {
     );
   };
 
-  const handleYoutubeLink = async () => {
+  const handleYoutubeLink = async (capture = false) => {
     const link = youtubeLink.trim();
 
     if (!link || isDownloading || downloadInFlightRef.current) {
@@ -966,36 +1014,38 @@ function App() {
 
     setErrorMessage("");
     setProcessingComplete(false);
-    setOutputPaths([]);
-    setProcessingProgress(0);
-    setProcessingStage(0);
-    setShowGallery(false);
-    setPlayingClip(null);
-    setSelectedClips(new Set());
+    const previousDownloadPreview = downloadPreview;
     downloadInFlightRef.current = true;
     cancelDownloadRef.current = false;
+    setLiveMode(capture);
+    setFinishingLive(false);
     setIsDownloading(true);
     setDownloadPreview(null);
     setDownloadProgress({ percent: null, downloadedBytes: 0, totalBytes: null, speed: "", eta: "", stage: "Connecting to YouTube" });
-    setVideoName("Preparing YouTube download…");
-    videoPathRef.current = "";
-    setVideoPath("");
 
     try {
-      const downloadedPath = await invoke<string>("download_youtube", {
-        url: link,
-      });
+      type CapturedProject = { path: string; boundaries: number[]; skipped?: number };
+      const imported = await invoke<string | CapturedProject>("download_youtube",
+        window.snipaiDesktop ? { url: link, autoReplay: true, capture, count: liveCount, seconds: 30 } : { url: link });
+      const live = typeof imported === "object" ? imported : null;
+      const downloadedPath = typeof imported === "string" ? imported : live?.path;
 
       if (!downloadedPath) {
         throw new Error("YouTube download finished without returning a file.");
       }
 
       if (cancelDownloadRef.current) {
-        setVideoName("");
+        setDownloadPreview(previousDownloadPreview);
         return;
       }
       selectVideo(downloadedPath, true);
+      if (live) {
+        setLiveBoundaries(live.boundaries);
+        setRequestedClips(live.boundaries.length);
+        if (live.skipped) setErrorMessage(`Opened ${live.boundaries.length} playable moments. ${live.skipped} incomplete captures were skipped.`);
+      }
     } catch (error) {
+      setDownloadPreview(previousDownloadPreview);
       const message =
         typeof error === "string"
           ? error
@@ -1003,17 +1053,15 @@ function App() {
             ? error.message
             : "Could not download the YouTube video.";
 
-      setVideoName("");
-      setYoutubeVideoSelected(false);
-      videoPathRef.current = "";
-      setVideoPath("");
       if (!cancelDownloadRef.current) setErrorMessage(message);
     } finally {
       downloadInFlightRef.current = false;
       cancelDownloadRef.current = false;
       setIsStoppingDownload(false);
       setIsDownloading(false);
+      setFinishingLive(false);
       setDownloadProgress({ percent: null, downloadedBytes: 0, totalBytes: null, speed: "", eta: "", stage: "Ready" });
+      if (freePlan) void onRefreshPlan?.();
     }
   };
 
@@ -1050,7 +1098,7 @@ function App() {
     setPlayingClip(null);
   };
 
-  const startProcessing = async () => {
+  const startProcessing = async (allowReuse = false) => {
   setOutputKind("clips");
   if (isDownloading || downloadInFlightRef.current) {
     return;
@@ -1067,6 +1115,7 @@ function App() {
   setErrorMessage("");
   setGenerationError("");
   setFailedClips(0);
+  setGenerationWarnings([]);
   cancelRequestedRef.current = false;
   setIsCanceling(false);
   setProcessingDetail("");
@@ -1088,6 +1137,7 @@ function App() {
   setEstimatedFinish(Math.ceil(12 + initialScanSeconds * 0.55 + requestedClips * 20));
   renderStartedAt.current = null;
   renderClipCount.current = 0;
+  liveBatchActive.current = false;
   renderedClipIds.current.clear();
   setIsProcessing(true);
 
@@ -1105,9 +1155,12 @@ function App() {
         inputPath: selectedInputPath,
         trimStart: trimStart > 0 ? trimStart : null,
         trimEnd: trimEnd > 0 && trimEnd < videoDuration ? trimEnd : null,
-        splitRegions: splitEnabled ? splitRegions : null,
+        sourceLayers,
+        postTemplate,
+        splitRegions: splitEnabled && splitRegions.length === 2 ? splitRegions : null,
         format,
         requestedClips,
+        allowReuse,
         clipDurationSeconds: clipDurationSeconds || null,
         captionTemplate: template,
         differentCaptions,
@@ -1128,6 +1181,7 @@ function App() {
     setOutputKind("clips");
     setOutputPaths(result.paths);
     setFailedClips(result.failedClips ?? 0);
+    setGenerationWarnings(result.warnings ?? []);
     setSelectedClips(new Set(result.paths.map((_, index) => index)));
     setOutputSocialCaptions(result.social_captions ?? []);
 
@@ -1232,16 +1286,23 @@ function App() {
 
     setProcessingComplete(false);
     setShowGallery(true);
+    setEditingClip(current => current && outputPaths.includes(current) ? current : outputPaths[0]);
+    setEditorDirty(false);
     setPlayingClip(null);
-    setSelectedClips(
-      new Set(outputPaths.map((_, index) => index)),
-    );
   };
 
-  const closeGallery = () => {
+  function canLeavePreview() {
+    return !editorBusy && !isExporting && (!editorDirty || window.confirm("Discard unsaved changes to this clip?"));
+  }
+
+  const openSetupPage = (page: "import" | "appearance") => {
+    if (isDownloading || isProcessing || (showGallery && !canLeavePreview())) return;
+    setShowImport(page === "import");
     setShowGallery(false);
+    setEditorDirty(false);
     setPlayingClip(null);
   };
+
 
   const toggleClipSelection = (index: number) => {
     setSelectedClips((previous) => {
@@ -1255,12 +1316,6 @@ function App() {
 
       return next;
     });
-  };
-
-  const selectAllClips = () => {
-    setSelectedClips(
-      new Set(outputPaths.map((_, index) => index)),
-    );
   };
 
   const clearClipSelection = () => {
@@ -1290,26 +1345,29 @@ function App() {
         return;
       }
 
-      await invoke("export_clips", {
-        inputPaths: selectedPaths,
-        destinationDir: destination,
-      });
-
-      window.alert(
-        `${selectedPaths.length} clip${
-          selectedPaths.length === 1 ? "" : "s"
-        } exported successfully.`,
-      );
+      if (!window.snipaiDesktop) {
+        await invoke("export_clips", { inputPaths: selectedPaths, destinationDir: destination });
+        window.alert(`${selectedPaths.length} clips exported successfully.`);
+        return;
+      }
+      const result = await invoke<{ exported: string[]; failed: { index: number; name: string; error: string }[] }>(
+        "export_clips_detailed", { inputPaths: selectedPaths, destinationDir: destination });
+      if (result.failed.length) {
+        const selectedIndices = outputPaths.flatMap((_, index) => selectedClips.has(index) ? [index] : []);
+        setSelectedClips(new Set(result.failed.map(item => selectedIndices[item.index])));
+        window.alert([
+          `Exported ${result.exported.length} of ${selectedPaths.length} clips. Clips that failed are selected for retry.`,
+          ...result.failed.map(item => `${item.name} — ${item.error}`),
+        ].join("\n"));
+      } else window.alert(`${result.exported.length} clips exported successfully.`);
     } catch (error) {
-      console.error("Clip export error:", error);
-
-      window.alert(
-        "Could not export the selected clips.",
-      );
+      window.alert(error instanceof Error ? error.message : String(error));
     } finally {
       setIsExporting(false);
     }
   };
+
+  const showAllClips = () => { if(!editorDirty || window.confirm("Discard unsaved changes?")){setEditingClip(null);setEditorDirty(false);} };
 
   const handleVideoPlay = (index: number) => {
     setPlayingClip(index);
@@ -1320,12 +1378,48 @@ function App() {
   };
 
   const createAnother = () => {
+    if (showGallery && !canLeavePreview()) return;
     resetVideo();
   };
 
+  const workflowPage = showGallery ? "preview" : showAppearance ? "appearance" : "import";
+  const workflowBusy = isDownloading || isProcessing || editorBusy || isExporting;
+  const workflowFilename = showGallery ? videoName : videoPath ? getFileName(videoPath) : "";
+  const transferDetails = [
+    downloadProgress.downloadedBytes > 0 && `${(downloadProgress.downloadedBytes / 1048576).toFixed(1)} MB` +
+      (downloadProgress.totalBytes ? ` / ${(downloadProgress.totalBytes / 1048576).toFixed(1)} MB` : ""),
+    downloadProgress.speed && !/^(NA|N\/A|UNKNOWN)$/i.test(downloadProgress.speed) && downloadProgress.speed,
+    downloadProgress.percent === 100 ? "Finalizing video and audio…" :
+      downloadProgress.eta && !/^(NA|N\/A|UNKNOWN)$/i.test(downloadProgress.eta) && `ETA ${downloadProgress.eta}`,
+  ].filter(Boolean);
+  const editableClip = freePlan ? null : editingClip;
+  const workflowBar = (
+    <div className="clip-workflow-bar">
+      <nav className="clip-workflow-nav" aria-label="Clip workflow">
+        <button type="button" aria-current={workflowPage === "import" ? "step" : undefined}
+          disabled={workflowBusy} onClick={() => openSetupPage("import")}><Link2 size={15} />Import</button>
+        <button type="button" aria-current={workflowPage === "appearance" ? "step" : undefined}
+          title={!videoPath ? "Import a video first" : undefined} disabled={workflowBusy || !videoPath}
+          onClick={() => openSetupPage("appearance")}><LayoutTemplate size={15} />Appearance</button>
+        <button type="button" aria-current={workflowPage === "preview" ? "step" : undefined}
+          title={!outputPaths.length ? "Generate clips to open Preview" : undefined} disabled={workflowBusy || !outputPaths.length}
+          onClick={() => { if (!showGallery) openGallery(); }}><Film size={15} />Preview</button>
+        {showGallery && <button type="button" disabled={workflowBusy} onClick={createAnother}>
+          <Sparkles size={15} />Generate another
+        </button>}
+      </nav>
+      {workflowFilename && <div className="clip-workflow-source">
+        <Check size={16} aria-hidden="true" />
+        <strong>{showGallery ? "Output ready" : youtubeVideoSelected ? "Downloaded · selected" : "Video ready"}</strong>
+        <span title={workflowFilename}>{workflowFilename}</span>
+        {showAppearance && youtubeVideoSelected && downloadPreview?.thumbnail && <img
+          src={downloadPreview.thumbnail} alt="" onError={event => { event.currentTarget.hidden = true; }} />}
+      </div>}
+    </div>
+  );
+
   return (
     <>
-      <style>{downloadAnimationStyle}</style>
       <ErrorModal message={errorMessage} onDismiss={()=>setErrorMessage('')} onPickVideo={()=>{resetVideo();void handleBrowse();}}/>
       <div className="app-shell">
       <aside className="sidebar" style={{ width: 76, minWidth: 76, maxWidth: 76, flex: "0 0 76px" }}>
@@ -1353,119 +1447,34 @@ function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="sidebar-license-tag"><ShieldCheck size={14}/><span>Lifetime workspace</span></div>
+          <div className="sidebar-license-tag"><ShieldCheck size={14}/><span>{freePlan ? "Free workspace" : "Lifetime workspace"}</span></div>
           <ReportIssueButton onError={setErrorMessage}/>
           <button type="button" aria-label="Settings" aria-current={workspacePage==='settings'?'page':undefined} className={`nav-item ${workspacePage === "settings" ? "active" : ""}`} onClick={() => navigateTo("settings")}>
             <Settings size={18} />
             <span>Settings</span>
           </button>
-          <DeviceLogout disabled={isProcessing || isDownloading || editorBusy || editorDirty}/>
+          {freePlan ? <button type="button" className="nav-item free-plan-button" aria-label={UPGRADE_LABEL} title={UPGRADE_LABEL} onClick={onUpgrade}><LockKeyhole size={18}/><span>Upgrade</span></button> : <DeviceLogout disabled={isProcessing || isDownloading || editorBusy || editorDirty}/>}
         </div>
       </aside>
 
       <main className="main-content" style={{ width: "calc(100% - 76px)", minWidth: 0 }}>
         {showGallery ? (
           <section className="gallery-view">
+            {workflowBar}
             <header className="gallery-header">
-              <div>
-                <button
-                  className="gallery-back-button"
-                  onClick={closeGallery}
-                >
-                  <ArrowLeft size={16} />
-                  Back to create
-                </button>
-
-                <p className="eyebrow gallery-eyebrow">
-                  OUTPUT
-                </p>
-
-                <h1>{outputKind === "caption" ? "Your captioned video is ready." : "Your clips are ready."}</h1>
-                {generationTiming && generationTiming.firstClip === outputPaths[0] &&
-                  <p>Generated in {timeLabel(generationTiming.seconds)}</p>}
-
-                <p className="subtitle">
-                  Preview your generated {outputKind === "caption" ? "video" : "clips"} directly inside Snip AI.
-                </p>
-              </div>
-
-              <div className="gallery-header-actions">
-                <button
-                  type="button"
-                  className="gallery-header-action-button gallery-header-export"
-                  onClick={exportSelectedClips}
-                  disabled={
-                    selectedClips.size === 0 ||
-                    isExporting || editorDirty || editorBusy
-                  }
-                >
-                  {isExporting ? (
-                    <>
-                      <LoaderCircle
-                        size={14}
-                        className="button-spinner"
-                      />
-                      Exporting...
-                    </>
-                  ) : (
-                    <>
-                      <ExternalLink size={14} />
-                      Export all
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  className="gallery-header-action-button gallery-header-generate"
-                  onClick={createAnother}
-                >
-                  <Sparkles size={14} />
-                  Generate another
-                </button>
-
-                <div className="gallery-count">
-                  <Film size={15} />
-                  {outputKind === "caption" ? "1 captioned video" : `${outputPaths.length} clips`}
-                </div>
-
-                <button
-                  className="gallery-select-button"
-                  onClick={selectAllClips}
-                  disabled={
-                    selectedClips.size ===
-                    outputPaths.length
-                  }
-                >
-                  <Check size={14} />
-                  Select all
-                </button>
-
-                <button
-                  className="gallery-clear-button"
-                  onClick={clearClipSelection}
-                  disabled={
-                    selectedClips.size === 0
-                  }
-                >
-                  Clear
-                </button>
-
-                <button
-                  className="folder-action-button"
-                  onClick={openClipsFolder}
-                >
-                  <FolderOpen size={15} />
-                  Open folder
-                </button>
-              </div>
+              <h1>{outputKind === "caption" ? "Your captioned video is ready." : "Your clips are ready."}</h1>
+              {generationTiming && generationTiming.firstClip === outputPaths[0] &&
+                <p className="gallery-generation-timing">Generated in {timeLabel(generationTiming.seconds)}</p>}
+              {freePlan && <button type="button" className="ghost-page-button" onClick={onUpgrade}>
+                <LockKeyhole size={14} /> Preview editor · {UPGRADE_LABEL}
+              </button>}
             </header>
 
-            <div className={`preview-edit-workspace ${editingClip ? 'is-editing' : 'is-overview'}`}>
-            <nav className="preview-clip-selector" aria-label="Choose clip to edit"><div className="preview-list-heading">YOUR CLIPS <span>{outputPaths.length}</span></div>{outputPaths.map((path,index) => <div className={`preview-clip-item ${editingClip === path ? 'selected' : ''}`} key={path}><button disabled={editorBusy} aria-current={editingClip === path ? 'true' : undefined} onClick={() => { if(editorDirty && !window.confirm("Discard unsaved changes and switch clips?")) return; setEditingClip(path); setEditorDirty(false); }}><b>{String(index+1).padStart(2,'0')}</b><span><strong>Clip {index+1}</strong><small>{outputSocialCaptions[index] || 'Preview & edit'}</small></span></button><input type="checkbox" aria-label={`Include clip ${index+1} in export`} checked={selectedClips.has(index)} disabled={isExporting || editorBusy} onChange={() => toggleClipSelection(index)}/></div>)}</nav>
-            {editingClip && <ClipEditor embedded path={editingClip} theme={template} onDirtyChange={setEditorDirty} onBusyChange={setEditorBusy} onClose={() => { if(!editorDirty || window.confirm("Discard unsaved changes?")){setEditingClip(null);setEditorDirty(false);} }} onSaved={(nextPath) => { const previous = editingClip; setOutputPaths(current => current.map(path => path === previous ? nextPath : path)); setHistoryRecords(current => current.map(record => ({ ...record, paths: record.paths.map(path => path === previous ? nextPath : path) }))); setEditingClip(nextPath); setEditorDirty(false); }} />}
+            <div className={`preview-edit-workspace ${editableClip ? 'is-editing' : 'is-overview'}`}>
+            <nav className="preview-clip-selector" aria-label={freePlan ? "Clips" : "Choose clip to edit"}><div className="preview-list-heading">YOUR CLIPS <span>{outputPaths.length}</span></div>{editableClip && <button type="button" className="ghost-page-button preview-show-all" onClick={showAllClips} disabled={editorBusy}>Show all clips</button>}{outputPaths.map((path,index) => <div className={`preview-clip-item ${editableClip === path ? 'selected' : ''}`} key={path}><button disabled={editorBusy} aria-current={editableClip === path ? 'true' : undefined} onClick={() => { if (freePlan) { onUpgrade?.(); return; } if(editorDirty && !window.confirm("Discard unsaved changes and switch clips?")) return; setEditingClip(path); setEditorDirty(false); }}><b>{String(index+1).padStart(2,'0')}</b><span><strong>Clip {index+1}</strong><small>{outputSocialCaptions[index] || (freePlan ? 'Editor locked' : 'Preview & edit')}</small></span></button><input type="checkbox" aria-label={`Include clip ${index+1} in export`} checked={selectedClips.has(index)} disabled={isExporting || editorBusy} onChange={() => toggleClipSelection(index)}/></div>)}</nav>
+            {editableClip && <ClipEditor embedded path={editableClip} theme={template} typographyLocked={Boolean(freePlan)} onUpgrade={onUpgrade} onDirtyChange={setEditorDirty} onBusyChange={setEditorBusy} onClose={showAllClips} onSaved={(nextPath) => { const previous = editableClip; setOutputPaths(current => current.map(path => path === previous ? nextPath : path)); setHistoryRecords(current => current.map(record => ({ ...record, paths: record.paths.map(path => path === previous ? nextPath : path) }))); setEditingClip(nextPath); setEditorDirty(false); }} />}
             {editorDirty && <p className="preview-unsaved" role="status">Unsaved changes — Save Changes before exporting.</p>}
-            <div className="gallery-grid" style={editingClip ? {display:"none"} : undefined}>
+            <div className="gallery-grid" role="region" aria-label="All clip previews" tabIndex={editableClip ? -1 : 0} style={editableClip ? {display:"none"} : undefined}>
               {outputPaths.map(
                 (path, index) => {
                   return (
@@ -1549,7 +1558,7 @@ function App() {
 
                           <div className="clip-card-footer-meta">
                             <span>{selectedTemplate.name}</span>
-                            <button type="button" className="snip-editor-launch" onClick={() => setEditingClip(path)}>Edit clip</button>
+                            <button type="button" className="snip-editor-launch" onClick={() => freePlan ? onUpgrade?.() : setEditingClip(path)}>{freePlan ? <><LockKeyhole size={13} /> {UPGRADE_LABEL}</> : "Edit clip"}</button>
                           </div>
                         </div>
 
@@ -1639,18 +1648,17 @@ function App() {
           </section>
         ) : (workspacePage === "auto-clipping" ? (
           <>
-            <header className="topbar">
+            {!showAppearance && workflowBar}
+            {!showAppearance && <header className="topbar">
               <div>
-                <p className="eyebrow creator-pill"><Sparkles size={13}/> {videoPath ? "YOUR CREATIVE STUDIO" : "YOUR NEXT POST STARTS HERE"}</p>
+                <p className="eyebrow creator-pill"><Sparkles size={13}/> YOUR NEXT POST STARTS HERE</p>
 
                 <h1>
-                  {videoPath ? "Make it yours." : <>Long video.<br/><span className="hero-accent">Short-form magic.</span></>}
+                  Long video.<br/><span className="hero-accent">Short-form magic.</span>
                 </h1>
 
                 <p className="subtitle">
-                  {videoPath
-                    ? "Choose a frame and caption style, then create short clips from your video."
-                    : "Find the moments worth posting. Add your video, choose your look, and let Snip AI create the clips."}
+                  Find the moments worth posting. Add your video, choose your look, and let Snip AI create the clips.
                 </p>
               </div>
 
@@ -1668,205 +1676,82 @@ function App() {
                   Local processing
                 </div>
               </div>
-            </header>
+            </header>}
 
-            <section className={`workspace auto-clipping-workspace ${videoPath ? "video-loaded" : "video-empty"}`}>
-              <div
-                className={`drop-zone ${
-                  dragging ? "dragging" : ""
-                } ${
-                  videoName ? "has-video" : ""
-                } ${
-                  isDownloading ? "is-downloading" : ""
-                }`}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() =>
-                  setDragging(false)
-                }
-                onDrop={handleDrop}
-              >
-                <div className="drop-icon">
-                  {isDownloading ? (
-                    <LoaderCircle
-                      size={23}
-                      className="button-spinner"
-                    />
-                  ) : videoName ? (
-                    <Check size={23} />
-                  ) : (
-                    <Upload size={23} />
-                  )}
-                </div>
-
-                <h2>
-                  {isDownloading
-                     ? "Preparing YouTube download…"
-                    : videoName
-                      ? (youtubeVideoSelected ? "Downloaded · selected" : "Video ready")
-                      : "Drop your video here"}
-                </h2>
-
-                <p>
-                  {isDownloading
-                     ? "Fetching your video from YouTube. Please wait…"
-                    : videoName
-                      ? videoName
-                      : "Drag & drop a video file, or paste a YouTube link"}
-                </p>
-
-                {!videoName && (
-                  <div className="upload-inline-row">
-                    <div className="youtube-input-wrap">
-                      {isDownloading ? (
-                        <LoaderCircle size={15} className="button-spinner" />
-                      ) : (
-                        <Link2 size={15} />
+            <section className={`workspace auto-clipping-workspace ${showAppearance ? "video-loaded" : "video-empty"}`}>
+              {showAppearance ? workflowBar : isDownloading ? (
+                <section className="transfer-card" data-live={liveMode || undefined}
+                  aria-label={liveMode ? "Live capture progress" : "Video download progress"}>
+                  <div className="transfer-card-mark" aria-hidden="true">
+                    <i /><i /><i />
+                    {downloadPreview && <img key={downloadPreview.thumbnail} src={downloadPreview.thumbnail}
+                      alt="" onError={event => { event.currentTarget.hidden = true; }} />}
+                  </div>
+                  <div className="transfer-card-body">
+                    {downloadPreview && <strong className="transfer-card-title" title={downloadPreview.title}>{downloadPreview.title}</strong>}
+                    <div className="transfer-card-status">
+                      <span role="status">{finishingLive ? "Preparing captured moments…" : downloadProgress.stage}</span>
+                      {liveMode ? (
+                        <span aria-hidden="true">{Math.min(liveCount, downloadProgress.savedMoments ?? 0)}/{liveCount}</span>
+                      ) : downloadProgress.percent != null && (
+                        <span aria-hidden="true">{Math.round(downloadProgress.percent)}%</span>
                       )}
-                      <input
-                        type="text"
-                        value={youtubeLink}
-                        onChange={(event) => setYoutubeLink(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") void handleYoutubeLink();
-                        }}
-                        placeholder={isDownloading ? "Preparing YouTube download…" : "Paste a YouTube link and press Enter"}
-                        aria-label="YouTube link"
-                        disabled={isDownloading}
-                      />
                     </div>
-                    <span className="upload-or-label">or</span>
-                    <button
-                      type="button"
-                      className="primary-small upload-inline-button"
-                      onClick={handleBrowse}
-                      disabled={isDownloading}
-                    >
-                      <FolderOpen size={15} />
-                      Upload files
+                    {liveMode ? (
+                      <meter aria-label="Live moments saved" min={0} max={liveCount}
+                        value={Math.min(liveCount, downloadProgress.savedMoments ?? 0)} />
+                    ) : (
+                      <progress aria-label="Download progress" max={100} value={downloadProgress.percent ?? undefined} />
+                    )}
+                    {!liveMode && transferDetails.length > 0 && <small>{transferDetails.join(" · ")}</small>}
+                  </div>
+                  <div className="transfer-card-actions">
+                    {liveMode && (downloadProgress.acceptingMoments || finishingLive) && <>
+                      <button type="button" className="ghost-page-button" disabled={!downloadProgress.acceptingMoments || finishingLive || isStoppingDownload}
+                        onClick={() => void invoke("save_live_moment").catch(error => setErrorMessage(String(error)))}>Save moment</button>
+                      <button type="button" className="primary-small"
+                        disabled={!downloadProgress.acceptingMoments || !downloadProgress.savedMoments || finishingLive || isStoppingDownload}
+                        onClick={() => {
+                          setFinishingLive(true);
+                          void invoke<boolean>("finish_live_capture").then(accepted => { if (!accepted) setFinishingLive(false); })
+                            .catch(error => { setFinishingLive(false); setErrorMessage(String(error)); });
+                        }}>Use captured moments</button>
+                    </>}
+                    <button type="button" className="ghost-page-button" disabled={isStoppingDownload || finishingLive}
+                      onClick={() => void cancelYoutubeDownload()}>
+                      {isStoppingDownload ? "Stopping…" : liveMode ? "Cancel capture" : "Cancel download"}
                     </button>
                   </div>
-                )}
-
-
-
-                {videoName && !isDownloading && (
-                  <button
-                    className="change-video-button"
-                    onClick={resetVideo}
-                  >
-                    Choose another video
-                  </button>
-                )}
-
-                {videoPath && youtubeVideoSelected && downloadPreview?.thumbnail && (
-                  <img
-                    className="youtube-selected-thumbnail"
-                    src={downloadPreview.thumbnail}
-                    alt={`Thumbnail for ${downloadPreview.title}`}
-                    title={downloadPreview.title}
-                    onError={(event) => { event.currentTarget.hidden = true; }}
-                  />
-                )}
-
-                {isDownloading && (
-                  <div
-                    className="youtube-download-status"
-                    role="region"
-                    aria-label="Video download progress"
-                  >
-                    {downloadPreview && (
-                      <div className="youtube-download-preview">
-                        <img
-                          src={downloadPreview.thumbnail}
-                          alt={`Video thumbnail: ${downloadPreview.title}`}
-                          onError={(event) => { event.currentTarget.hidden = true; }}
-                        />
-                        <div>
-                          <span>Downloading this video</span>
-                          <strong title={downloadPreview.title}>{downloadPreview.title}</strong>
-                        </div>
-                      </div>
-                    )}
-                    <div
-                      className="download-stage-row"
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "9px",
-                        fontSize: "12px",
-                        fontWeight: 600,
-                      }}
-                    >
-                      <LoaderCircle
-                        size={14}
-                        className="button-spinner"
-                      />
-                      <span>{downloadProgress.stage}</span>
+                </section>
+              ) : (
+                <div className={`drop-zone ${dragging ? "dragging" : ""}`}
+                  onDragOver={event => { event.preventDefault(); setDragging(true); }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={handleDrop}>
+                  <div className="drop-icon"><Upload size={23} /></div>
+                  <h2>Drop your video here</h2>
+                  <p>Drag &amp; drop a video file, or paste a YouTube link</p>
+                  <div className="upload-inline-row import-source-actions">
+                    <div className="youtube-input-wrap">
+                      <Link2 size={15} />
+                      <input type="text" value={youtubeLink}
+                        onChange={event => setYoutubeLink(event.target.value)}
+                        onKeyDown={event => { if (event.key === "Enter") void handleYoutubeLink(); }}
+                        placeholder="Paste a YouTube link" aria-label="YouTube link" />
                     </div>
-
-                    <div
-                      className="download-progress-track"
-                      style={{
-                        marginTop: "9px",
-                        height: "4px",
-                        overflow: "hidden",
-                        borderRadius: "999px",
-                        background: "rgba(255,255,255,0.08)",
-                      }}
-                    >
-                      <div
-                        className="youtube-download-progress-fill"
-                        style={{
-                          width: `${downloadProgress.percent ?? 0}%`,
-                        }}
-                      />
-                    </div>
-
-                    <span
-                      className="download-transfer-info"
-                      style={{
-                        display: "block",
-                        marginTop: "7px",
-                        fontSize: "10px",
-                        color: "rgba(255,255,255,0.46)",
-                      }}
-                    >
-                      {downloadProgress.percent != null ? `${Math.round(downloadProgress.percent)}% complete` : "Preparing download · video transfer has not started yet"}
-                      <span className="download-eta" role="status">
-                        {downloadProgress.percent === 100 ? "Finalizing video and audio…" : downloadProgress.eta && !["NA", "N/A", "UNKNOWN"].includes(downloadProgress.eta.toUpperCase()) ? `Estimated remaining: ${downloadProgress.eta}` : "Estimated remaining: calculating…"}
-                      </span>
-                      {downloadProgress.downloadedBytes > 0 && (
-                        <span style={{ display: "block", marginTop: "5px", fontSize: "10px", color: "rgba(255,255,255,0.58)" }}>
-                          {(downloadProgress.downloadedBytes / 1048576).toFixed(1)} MB
-                          {downloadProgress.totalBytes ? ` / ${(downloadProgress.totalBytes / 1048576).toFixed(1)} MB` : ""}
-                          {downloadProgress.speed && !["NA", "N/A"].includes(downloadProgress.speed.toUpperCase()) ? ` · ${downloadProgress.speed}` : ""}
-                          {downloadProgress.percent != null && downloadProgress.percent < 100
-                            ? downloadProgress.eta && !["NA", "N/A"].includes(downloadProgress.eta.toUpperCase())
-                              ? ` · ETA ${downloadProgress.eta}`
-                              : " · ETA calculating…"
-                            : ""}
-                        </span>
-                      )}
-                    </span>
-                    <div className="youtube-download-actions">
-                      <button type="button" className="primary-small"
-                        disabled={isStoppingDownload} onClick={() => void cancelYoutubeDownload()}>
-                        {isStoppingDownload ? "Stopping download…" : "Cancel download"}
-                      </button>
-                    </div>
+                    <span className="upload-or-label">or</span>
+                    <button type="button" className="primary-small upload-inline-button" onClick={handleBrowse}>
+                      <FolderOpen size={15} />Upload files
+                    </button>
+                    {window.snipaiDesktop && <button type="button" className="primary-small"
+                      disabled={!youtubeLink.trim()} onClick={() => void handleYoutubeLink(true)}>Live capture</button>}
                   </div>
-                )}
-
-                <div className="upload-note">
-                  Processing happens locally
-                  on your computer
+                  {freePlan && <div className="free-link-quota" role="status">{freePlan.remaining} of 10 YouTube links left today{freePlan.remaining === 0 && <> · <button type="button" onClick={onUpgrade}>{UPGRADE_LABEL}</button></>}</div>}
+                  <div className="upload-note">Processing happens locally on your computer</div>
                 </div>
-              </div>
+              )}
 
-              {!videoPath && !isDownloading && (
+              {!showAppearance && !isDownloading && (
                 <div className="source-empty-state" aria-label="Animation showing one video becoming ten clips and earning opportunities">
                   <div className="clip-flow-graphic" aria-hidden="true">
                     <div className="flow-source-card"><Film size={27} strokeWidth={2.1} /><b>1 VIDEO</b><span className="flow-card-line" /><span className="flow-card-line short" /></div>
@@ -1883,15 +1768,52 @@ function App() {
                 </div>
               )}
 
-              {videoPath && <>
-              <div id="snip-workspace" className="options-grid">
-                <div className="option-card setup-tool-panel" data-tool={setupTool}>
-                  <nav className="setup-tool-tabs" aria-label="Video tools">{[{id:'frame',label:'Frame',Icon:LayoutTemplate},{id:'audio',label:'Audio',Icon:FileVideo},{id:'transcript',label:'Clip length',Icon:Captions},{id:'text',label:'Text',Icon:Type},{id:'logo',label:'Logo',Icon:ImagePlus}].map(({id,label,Icon})=><button key={id} type="button" aria-pressed={setupTool===id} onClick={()=>setSetupTool(id)}><Icon size={20}/><span>{label}</span></button>)}</nav>
-                  <div className="setup-tool-content">
-                  <div className="setup-tool-panel-header">
-                    <button type="button" className="setup-tool-back" onClick={()=>setSetupTool('frame')} aria-label="Back to tools">←</button>
-                    <span>{({frame:'Frame',audio:'Audio',transcript:'Clip length',text:'Text',logo:'Logo'} as Record<string,string>)[setupTool] ?? 'Frame'} settings</span>
+              {showAppearance && <>
+              <div id="snip-workspace" className="options-grid appearance-studio">
+                <aside className="appearance-media-panel" aria-label="Project media">
+                  <div className="appearance-media-heading">
+                    <strong>Project media</strong>
+                    <button type="button" onClick={() => openSetupPage("import")} disabled={workflowBusy}><Upload size={13} /> Import</button>
                   </div>
+                  <div className="appearance-media-list">
+                    <button type="button" className="appearance-media-item" onClick={() => { setSetupTool("frame"); setFrameTool("format"); }}
+                      title={getFileName(videoPath)}>
+                      <span className="appearance-media-icon">{youtubeVideoSelected && downloadPreview?.thumbnail
+                        ? <img src={downloadPreview.thumbnail} alt="" onError={event => { event.currentTarget.hidden = true; }} /> : <Film size={17} />}</span>
+                      <span><strong>{getFileName(videoPath)}</strong><small>Source video</small></span>
+                    </button>
+                    {sourceLayers.pip && <button type="button" className="appearance-media-item" onClick={() => { setSetupTool("frame"); setFrameTool("pip"); }}>
+                      <span className="appearance-media-icon"><LayoutTemplate size={17} /></span><span><strong>Picture in picture</strong><small>Source video</small></span>
+                    </button>}
+                    {sourceLayers.overlay && <button type="button" className="appearance-media-item" onClick={() => { setSetupTool("frame"); setFrameTool("overlay"); }}
+                      title={getFileName(sourceLayers.overlay.src)}>
+                      <span className="appearance-media-icon"><ImagePlus size={17} /></span><span><strong>{getFileName(sourceLayers.overlay.src)}</strong><small>Video overlay</small></span>
+                    </button>}
+                    {sourceLayers.audio?.map(layer => <button key={layer.id} type="button" className="appearance-media-item" onClick={() => setSetupTool("audio")}
+                      title={getFileName(layer.src)}>
+                      <span className="appearance-media-icon"><FileVideo size={17} /></span><span><strong>{getFileName(layer.src)}</strong><small>Audio</small></span>
+                    </button>)}
+                    {generationLogoEnabled && generationLogo && <button type="button" className="appearance-media-item" onClick={() => setSetupTool("logo")}
+                      title={getFileName(generationLogo)}>
+                      <span className="appearance-media-icon"><img src={convertFileSrc(generationLogo)} alt="" /></span>
+                      <span><strong>{getFileName(generationLogo)}</strong><small>Logo</small></span>
+                    </button>}
+                  </div>
+                </aside>
+                <div className="option-card setup-tool-panel" data-tool={setupTool}>
+                  <nav className="appearance-tool-selector" aria-label="Video tools">{([
+                    {id:'frame',label:'Frame',Icon:LayoutTemplate},
+                    {id:'audio',label:'Audio',Icon:FileVideo},
+                    {id:'transcript',label:'Clip length',Icon:Captions},
+                    {id:'text',label:'Text',Icon:Type},
+                    {id:'logo',label:'Logo',Icon:ImagePlus},
+                    {id:'captions',label:'Captions',Icon:Captions},
+                    {id:'templates',label:'Templates',Icon:LayoutTemplate},
+                  ] as const).map(({id,label,Icon})=><button key={id} type="button" aria-controls="appearance-tool-controls" aria-pressed={setupTool===id} onClick={()=>setSetupTool(id)}><Icon size={14}/><span>{label}</span></button>)}</nav>
+                  <div id="appearance-tool-controls" className="setup-tool-content">
+                  {setupTool !== "captions" && <div className="setup-tool-panel-header">
+                    <span>{setupTool === "templates" ? "Templates" : `${{frame:'Frame',audio:'Audio',transcript:'Clip length',text:'Text',logo:'Logo'}[setupTool]} settings`}</span>
+                  </div>}
                   {setupTool==='frame' && <><div className="option-heading">
                     <div>
                       <span className="option-title">
@@ -1904,22 +1826,20 @@ function App() {
                     </div>
                   </div>
 
-                  <div className="format-options">
+                  <div className="format-options frame-mode-options" role="group" aria-label="Frame options">
                     {(
                       ["1:1", "16:9", "9:16"] as Format[]
                     ).map((item) => (
                       <button
                         key={item}
                         type="button"
-                        aria-pressed={format === item}
+                        aria-pressed={frameTool === "format" && format === item && !splitEnabled}
                         className={`format-button ${
-                          format === item
+                          frameTool === "format" && format === item && !splitEnabled
                             ? "selected"
                             : ""
                         }`}
-                        onClick={() =>
-                          setFormat(item)
-                        }
+                        onClick={() => { setFrameTool("format"); setSplitEnabled(false); setFormat(item); }}
                       >
                         <div
                           className={`format-preview format-${item.replace(
@@ -1931,25 +1851,67 @@ function App() {
                         </div>
 
                         <span>{item === "9:16" ? "9:16 · Fill" : item}</span>
-                        {format === item && <Check className="format-selected-check" size={14} strokeWidth={2.7} aria-label="Selected" />}
+                        {frameTool === "format" && format === item && !splitEnabled && <Check className="format-selected-check" size={14} strokeWidth={2.7} aria-hidden="true" />}
                       </button>
                     ))}
+                    {([{ id: "split", label: "Split screen", Icon: LayoutTemplate }, { id: "pip", label: "PiP", Icon: Film }, { id: "overlay", label: "Overlay", Icon: ImagePlus }] as const).map(({ id, label, Icon }) =>
+                      <button key={id} className="frame-settings-button" type="button" aria-pressed={frameTool === id}
+                        onClick={() => setFrameTool(id)}><Icon size={14} />{label}</button>
+                    )}
                   </div>
+                  {frameTool !== "format" && <h3 className="frame-mode-heading">{{ split: "Split screen", pip: "PiP", overlay: "Overlay" }[frameTool]} settings</h3>}
                   </>}
                   {setupTool==='audio' && <AudioLanguagePicker value={audioLanguage} onChange={setAudioLanguage} />}
-                  {setupTool==='frame' && <label className={`split-toggle split-system-toggle ${splitEnabled?'is-enabled':''}`}><span className="split-system-icon" aria-hidden="true"><LayoutTemplate size={18}/></span><span className="split-system-copy"><strong>Split screen</strong><small>Dual frame · 9:16</small></span><span className="split-system-state" aria-hidden="true">{splitEnabled?'ON':'OFF'}</span><input aria-label="Split screen" role="switch" type="checkbox" disabled={isProcessing} checked={splitEnabled} onChange={e=>{setSplitEnabled(e.target.checked);if(e.target.checked)setFormat('9:16')}}/></label>}
-                  {splitEnabled && setupTool==='frame' && <div className="split-settings"><p>Drag either frame on the video, or fine-tune its size and position below.</p>{splitRegions.map((r,i)=><section className="split-frame-controls" key={i}><h3>{i===0?'Top frame':'Bottom frame'}</h3><RulerSlider label={`${i===0?'Top':'Bottom'} frame size`} min={5} max={Math.max(5,Math.min(90,100*r.w/r.h))} step={.5} unit="%" value={r.w*100} onChange={size=>setSplitRegions(old=>old.map((v,j)=>{if(i!==j)return v;const ratio=v.h/v.w,w=Math.min(size/100,1,1/ratio),h=w*ratio;return {...v,w,h,x:Math.min(v.x,1-w),y:Math.min(v.y,1-h)}}))}/><RulerSlider label={`${i===0?'Top':'Bottom'} horizontal position`} min={0} max={Math.max(.001,(1-r.w)*100)} step={.1} unit="%" value={r.x*100} onChange={x=>setSplitRegions(old=>old.map((v,j)=>j===i?{...v,x:Math.max(0,Math.min(1-v.w,x/100))}:v))}/><RulerSlider label={`${i===0?'Top':'Bottom'} vertical position`} min={0} max={Math.max(.001,(1-r.h)*100)} step={.1} unit="%" value={r.y*100} onChange={y=>setSplitRegions(old=>old.map((v,j)=>j===i?{...v,y:Math.max(0,Math.min(1-v.h,y/100))}:v))}/></section>)}</div>}
-                  <label className="clip-length-picker"><span>Clip length <small>For each clip</small></span><select aria-label="Clip length" value={[0,15,30,45,60,90].includes(clipDurationSeconds) ? clipDurationSeconds : 'custom'} disabled={isProcessing} onChange={event=>setClipDurationSeconds(event.target.value === 'custom' ? 20 : Number(event.target.value))}><option value="0">Auto · natural moments</option>{[15,30,45,60,90].map(seconds=><option key={seconds} value={seconds}>{seconds} seconds</option>)}<option value="custom">Custom length…</option></select>{![0,15,30,45,60,90].includes(clipDurationSeconds) && <input type="number" aria-label="Custom clip length in seconds" min="10" max="120" step="1" value={clipDurationSeconds} onChange={event=>setClipDurationSeconds(Number(event.target.value))}/>}<p>{clipDurationSeconds ? `AI selects moments for ${clipDurationSeconds}-second clips.` : 'AI chooses the best start and end for each moment.'}</p></label>
-                  <div className="generation-overlays">
-                    <div className="generation-addon futuristic-addon">
+                  {setupTool === "templates" && <PostTemplateSettings value={postTemplate} onChange={setPostTemplate} disabled={isProcessing} />}
+                  <div className="appearance-layer-host" ref={setSourceControlsHost} hidden={!sourceLayerTool} />
+                  {setupTool==='frame' && frameTool==='split' && <label className={`split-toggle split-system-toggle ${splitEnabled?'is-enabled':''}`}><span className="split-system-icon" aria-hidden="true"><LayoutTemplate size={18}/></span><span className="split-system-copy"><strong>Split screen</strong><small>Dual frame · 9:16</small></span><span className="split-system-state" aria-hidden="true">{splitEnabled?'ON':'OFF'}</span><input aria-label="Split screen" role="switch" type="checkbox" disabled={isProcessing} checked={splitEnabled} onChange={e=>{setSplitEnabled(e.target.checked);if(e.target.checked)setFormat('9:16')}}/></label>}
+                  {splitEnabled && setupTool === "frame" && frameTool === "split" && <p className="split-frame-hint">Drag a box to move it, or drag a corner to resize it.</p>}
+                  {setupTool==='transcript' && <label className="clip-length-picker"><span>Clip length <small>For each clip</small></span><select aria-label="Clip length" value={[0,15,30,45,60,90].includes(clipDurationSeconds) ? clipDurationSeconds : 'custom'} disabled={isProcessing} onChange={event=>setClipDurationSeconds(event.target.value === 'custom' ? 20 : Number(event.target.value))}><option value="0">Auto · natural moments</option>{[15,30,45,60,90].map(seconds=><option key={seconds} value={seconds}>{seconds} seconds</option>)}<option value="custom">Custom length…</option></select>{![0,15,30,45,60,90].includes(clipDurationSeconds) && <input type="number" aria-label="Custom clip length in seconds" min="10" max="120" step="1" value={clipDurationSeconds} onChange={event=>setClipDurationSeconds(Number(event.target.value))}/>}<p>{clipDurationSeconds ? `AI selects moments for ${clipDurationSeconds}-second clips.` : 'AI chooses the best start and end for each moment.'}</p></label>}
+                  {(setupTool === 'text' || setupTool === 'logo') && <div className="generation-overlays">
+                    {setupTool === 'text' && <div className="generation-addon futuristic-addon">
                       <label className={`split-toggle split-system-toggle ${autoScreenText?'is-enabled':''}`}><span className="split-system-icon" aria-hidden="true"><Type size={18}/></span><span className="split-system-copy"><strong>On-screen text</strong><small>Auto heading for each clip</small></span><span className="split-system-state" aria-hidden="true">{autoScreenText?'ON':'OFF'}</span><input aria-label="Auto on-screen text" type="checkbox" role="switch" checked={autoScreenText} disabled={isProcessing} onChange={event=>setAutoScreenText(event.target.checked)}/></label>
-                    </div>
-                    <div className="generation-addon futuristic-addon">
+                    </div>}
+                    {setupTool === 'logo' && <div className="generation-addon futuristic-addon">
                       <label className={`split-toggle split-system-toggle ${generationLogoEnabled?'is-enabled':''}`}><span className="split-system-icon" aria-hidden="true"><ImagePlus size={18}/></span><span className="split-system-copy"><strong>Add logo</strong><small>Your brand on every clip</small></span><span className="split-system-state" aria-hidden="true">{generationLogoEnabled?'ON':'OFF'}</span><input aria-label="Add logo" type="checkbox" role="switch" checked={generationLogoEnabled} disabled={isProcessing} onChange={event=>setGenerationLogoEnabled(event.target.checked)}/></label>
                       <button className="logo-system-upload" type="button" disabled={isProcessing} onClick={async()=>{try{const path=await open({filters:[{name:'Logo image',extensions:['png','jpg','jpeg','webp']}]});if(typeof path==='string'){setGenerationLogo(path);setGenerationLogoEnabled(true);}}catch(reason){setErrorMessage(String(reason));}}}><span className="split-system-icon" aria-hidden="true"><Upload size={17}/></span><span><strong>{generationLogo?'Replace image':'Add file'}</strong><small>PNG · JPG · WebP</small></span><ImagePlus size={15} aria-hidden="true"/></button>
                       {generationLogo && <div className="generation-logo-file"><img src={convertFileSrc(generationLogo)} alt="Selected logo"/><span>{generationLogo.split(/[\\/]/).pop()}</span><button type="button" disabled={isProcessing} aria-label="Remove selected logo" onClick={()=>{setGenerationLogo('');setGenerationLogoEnabled(false);}}><X size={12}/></button></div>}
+                    </div>}
+                  </div>}
+                  {setupTool === "captions" && <div className="caption-card remotion-caption-card appearance-caption-library">
+                  <div className="option-heading">
+                    <div>
+                      <span className="option-title">Captions</span>
+                      <span className="option-description">Scroll and select a caption style</span>
                     </div>
-                  </div><p className="generation-edit-note">Fine-tune both in the Preview editor.</p>
+                    <div className="selected-template-name">{selectedTemplate.label}</div>
+                  </div>
+                  <div className="remotion-create-template-carousel">
+                    <div className="remotion-create-template-track">
+                      {CAPTION_STYLES.map((item) => {
+                        const locked = Boolean(freePlan) && isTypographyCaption(item.name);
+                        return (
+                        <button
+                          key={item.name}
+                          type="button"
+                          className={`remotion-create-template-card ${template === item.name ? "selected" : ""}`}
+                          aria-label={locked ? `${item.label} · ${UPGRADE_LABEL}` : undefined}
+                          onClick={() => locked ? onUpgrade?.() : setTemplate(item.name)}
+                        >
+                          <div className="remotion-create-template-preview">
+                            <Suspense fallback={<span className="caption-preview-loading" />}>
+                              <CaptionThemePreview theme={item.name} />
+                            </Suspense>
+                          </div>
+                          <div className="remotion-create-template-footer">
+                            <span>{item.label}</span>
+                            {locked ? <span className="free-caption-lock"><LockKeyhole size={13}/>{UPGRADE_LABEL}</span> : template === item.name && <span className="template-check"><Check size={10} /></span>}
+                          </div>
+                        </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>}
                   <div className={`generation-hardware-status ${hardwareProfileError ? "has-error" : ""}`} role="status" aria-live="polite">
                     <Cpu size={15} />
                     <div>
@@ -1961,40 +1923,21 @@ function App() {
                 </div>
                 <section className="source-player-panel" aria-label="Selected video preview">
                   <div className="appearance-panel-heading"><span title={videoPath}>{videoPath.split(/[\\/]/).pop()}</span><small>Preview</small></div>
-                  {splitEnabled ? <SplitScreen key={videoPath} src={convertFileSrc(videoPath)} value={splitRegions} onChange={setSplitRegions}/> : <PreviewPlayer key={videoPath} src={convertFileSrc(videoPath)} onMetadata={duration=>{setVideoDuration(duration);setTrimEnd(old=>old>0?Math.min(old,duration):duration)}} />}
-                  {videoDuration > 0 && <div className="clip-trimmer clip-trimmer-below-preview" aria-label="Trim source video"><div className="clip-trimmer-heading"><strong>Trim video</strong><span>{trimStart.toFixed(1)}s – {trimEnd.toFixed(1)}s</span></div><div className="clip-trimmer-track"><div className="clip-trimmer-selected" style={{left:`${trimStart/videoDuration*100}%`,right:`${(1-trimEnd/videoDuration)*100}%`}}/><input className="clip-trimmer-range clip-trimmer-start" aria-label="Trim start" type="range" min="0" max={videoDuration} step="any" value={trimStart} disabled={isProcessing} onChange={event=>setTrimStart(Math.min(Number(event.target.value),Math.max(0,trimEnd-.1)))}/><input className="clip-trimmer-range clip-trimmer-end" aria-label="Trim end" type="range" min="0" max={videoDuration} step="any" value={trimEnd} disabled={isProcessing} onChange={event=>setTrimEnd(Math.max(Number(event.target.value),Math.min(videoDuration,trimStart+.1)))}/></div><div className="clip-trimmer-scale"><span>0:00</span><span>{Math.floor(videoDuration/60)}:{String(Math.floor(videoDuration%60)).padStart(2,'0')}</span></div><small>Drag either handle to cut from the beginning or end.</small></div>}
+                  <PostTemplateFrame value={setupTool === "templates" ? postTemplate : undefined} onEdit={isProcessing ? undefined : setPostTemplate}><SourceTimeline key={videoPath} path={videoPath} duration={videoDuration} boundaries={liveBoundaries}
+                    trim={{ start: trimStart, end: trimEnd }} onTrim={range => { setTrimStart(range.start); setTrimEnd(range.end); }}
+                    onMetadata={duration => { setVideoDuration(duration); setTrimEnd(old => old > 0 ? Math.min(old, duration) : duration); }}
+                    layers={sourceLayers} onLayers={setSourceLayers} disabled={isProcessing} splitEnabled={splitEnabled}
+                    tool={sourceLayerTool} setTool={(tool: SourceLayerTool) => {
+                      if (tool === "audio") setSetupTool("audio");
+                      else { setSetupTool("frame"); setFrameTool(tool); }
+                    }} controlsHost={sourceControlsHost} timelineHost={sourceTimelineHost}>
+                    {splitEnabled ? <SplitScreen src={convertFileSrc(videoPath)} value={splitRegions} onChange={setSplitRegions}
+                      showGuides={setupTool === "frame" && frameTool === "split" && !isProcessing}
+                      showControls={setupTool !== "templates" || !postTemplate} /> :
+                      <video className="snip-preview-video" src={convertFileSrc(videoPath)} preload="auto" playsInline />}
+                  </SourceTimeline></PostTemplateFrame>
                 </section>
-                <div className="option-card caption-card remotion-caption-card">
-                  <div className="option-heading">
-                    <div>
-                      <span className="option-title">Captions</span>
-                      <span className="option-description">Scroll and select a caption style</span>
-                    </div>
-                    <div className="selected-template-name">{selectedTemplate.label}</div>
-                  </div>
-                  <div className="remotion-create-template-carousel">
-                    <div className="remotion-create-template-track">
-                      {CAPTION_STYLES.map((item) => (
-                        <button
-                          key={item.name}
-                          type="button"
-                          className={`remotion-create-template-card ${template === item.name ? "selected" : ""}`}
-                          onClick={() => setTemplate(item.name as CaptionThemeName)}
-                        >
-                          <div className="remotion-create-template-preview">
-                            <Suspense fallback={<span className="caption-preview-loading" />}>
-                              <CaptionThemePreview theme={item.name} />
-                            </Suspense>
-                          </div>
-                          <div className="remotion-create-template-footer">
-                            <span>{item.label}</span>
-                            {template === item.name && <span className="template-check"><Check size={10} /></span>}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                <div ref={setSourceTimelineHost} className="source-timeline-panel" hidden={!videoDuration} />
               </div>
 
 
@@ -2056,7 +1999,7 @@ function App() {
 
                 <button
                   className="generate-button"
-                  onClick={startProcessing}
+                  onClick={() => void startProcessing()}
                   disabled={isProcessing}
                 >
                   {isProcessing ? (
@@ -2079,7 +2022,7 @@ function App() {
               </>}
             </section>
 
-            {videoPath && <div className="bottom-hint">
+            {showAppearance && <div className="bottom-hint">
               <Play size={13} />
               Your original video stays on
               your computer.
@@ -2094,6 +2037,8 @@ function App() {
           />
         ) : workspacePage === "settings" ? (
           <SettingsPage
+            freePlan={freePlan}
+            onUpgrade={onUpgrade}
             defaultFormat={defaultFormat}
             setDefaultFormat={setDefaultFormat}
             defaultClipCount={defaultClipCount}
@@ -2111,8 +2056,8 @@ function App() {
           />
         ) : null)}
 
-        {generationError && workspacePage === "auto-clipping" && !showGallery && (
-          <GenerationError message={generationError} onDismiss={()=>setGenerationError("")} onPickVideo={()=>{
+        {generationError && workspacePage === "auto-clipping" && showAppearance && !showGallery && (
+          <GenerationError message={generationError} onReuse={generationError.includes("ASR_NO_UNUSED:") ? () => void startProcessing(true) : undefined} onDismiss={()=>setGenerationError("")} onPickVideo={()=>{
             setGenerationError("");
             resetVideo();
             void handleBrowse();
@@ -2128,7 +2073,7 @@ function App() {
           batch={captionBatch} stopping={isCanceling} onStop={cancelCurrentProcessing}
         />}
 
-        {processingComplete && <GenerationComplete failedClips={failedClips} count={outputPaths.length} format={outputKind === 'caption' ? 'Full video' : format} style={selectedTemplate.label} onCreate={createAnother} onPreview={openGallery}/>}
+        {processingComplete && <GenerationComplete warnings={generationWarnings} failedClips={failedClips} count={outputPaths.length} format={outputKind === 'caption' ? 'Full video' : format} style={selectedTemplate.label} onCreate={createAnother} onPreview={openGallery}/>}
 
         {showWelcome && (
           <div className="welcome-overlay" role="dialog" aria-modal="true" aria-label="Welcome to Snip AI">

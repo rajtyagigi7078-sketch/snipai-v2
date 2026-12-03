@@ -20,9 +20,17 @@ export function captionBatchProgress(line: string): CaptionBatchProgress | null 
 }
 
 export function generationErrorMessage(error: unknown): string {
-  const message=error instanceof Error?error.message:String(error);
-  if(message.includes('ASR_NO_SPEECH:') || /speech detector found no clear|No speech regions detected/i.test(message)) return 'No clear spoken voice was detected. Try a video with clear English or Hindi-English dialogue. Songs, music and gameplay without spoken commentary are not supported for automatic clip selection.';
-  if(message.includes('ASR_NO_WORDS:') || /no reliable timed words|no reliable words/i.test(message)) return 'Voice was detected, but the words could not be recognized reliably. Check the audio language or try a video with clearer speech.';
-  if(message.includes('ASR_NO_MOMENTS:') || /No clip moments were found\./i.test(message)) return 'No usable spoken moments were found for clipping. Choose a video with clear English or Hindi-English conversation. Songs, music and gameplay without spoken commentary are not supported for automatic clip selection.';
-  return message.replace(/^Error invoking remote method '[^']+':\s*Error:\s*/, '').trim();
+  const message = (error instanceof Error ? error.message : String(error))
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim();
+  if (/^[A-Z_]+:/.test(message)) return message;
+  if (/speech detector found no clear|No speech regions detected/i.test(message)) {
+    return 'ASR_NO_SPEECH: No clear spoken voice was detected. Try a range with clear dialogue.\n' + message;
+  }
+  if (/no reliable timed words|no reliable words/i.test(message)) {
+    return 'ASR_NO_WORDS: Voice was detected, but the words could not be recognized reliably. Check the selected audio language.\n' + message;
+  }
+  if (/No clip moments were found\./i.test(message)) {
+    return 'ASR_NO_MOMENTS: Speech was transcribed, but no usable clip matched these settings. Try Auto length or a different range.\n' + message;
+  }
+  return message;
 }

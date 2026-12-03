@@ -13,3 +13,4 @@
 
 #root .render-overlay .render-bottom button{background:#ffffff04!important;color:#b4bfd1!important;border-color:#ddebff26!important}#root .render-overlay .render-bottom button:hover{background:#b4cdef0d!important;color:#c2d5f0!important;border-color:#b4cdef55!important}
 html body #root .complete-icon{position:relative;animation:render-check-pop .7s cubic-bezier(.18,1.5,.3,1)}html body #root .complete-icon svg{stroke-dasharray:60;animation:render-check-draw .8s ease}html body #root .complete-icon:after{content:"";position:absolute;inset:-10px;border:1px solid #acdedc;border-radius:28px;opacity:0;animation:render-check-burst 1s ease-out}
+.generation-warnings{max-height:130px;overflow:auto;margin:12px 0;padding:9px 14px 9px 30px;color:#e6ce99;background:#2b2418;border:1px solid #8f7041;border-radius:8px;font-size:13px;line-height:1.6}
