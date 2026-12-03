@@ -38,7 +38,7 @@ jobs:
           python -c "import numpy,av,onnxruntime,ctranslate2,faster_whisper; from faster_whisper.vad import get_vad_model; get_vad_model(); print('Native speech imports passed')"
           node -e "const ort=require('./windows-runtime/pipeline/swift-node/node_modules/onnxruntime-node');console.log(ort.env.versions)"
       - name: Validate desktop process handling
-        run: node --test scripts/process-runner.test.cjs
+        run: node --test scripts/process-runner.test.cjs electron/free-plan.test.cjs
       - name: Prepare bundled native speech runtime
         run: brew install ffmpeg-full dylibbundler
       - name: Bundle offline runtime

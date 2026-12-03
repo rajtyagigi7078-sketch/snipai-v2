@@ -503,7 +503,7 @@ function createMediaBackend(backendOptions) {
     if ((args.capture || args.autoReplay) && info.liveStatus === 'was_live') {
       if (!Number.isFinite(info.duration) || info.duration < 10) throw new Error('Replay duration unavailable: The replay is unreadable or shorter than ten seconds.');
       if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-        throw new Error('You have used all 10 free YouTube links today. Try again tomorrow or upgrade.');
+        throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
       }
       const result = await downloadReplayHighlights(rt, url, outputDir, info.duration, args);
       await backendOptions.freePlan?.useLink();
@@ -592,7 +592,7 @@ function createMediaBackend(backendOptions) {
     const count = Number(args.count), seconds = Number(args.seconds);
     if (![5, 10].includes(count) || ![30, 60].includes(seconds)) throw new Error('Choose a supported capture count and duration.');
     if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-      throw new Error('You have used all 10 free YouTube links today. Try again tomorrow or upgrade.');
+      throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
     }
     const rt = runtime();
     const folder = path.join(app.getPath('downloads'), 'Snip AI Downloads', 'live-' + randomUUID());
@@ -985,7 +985,7 @@ function createMediaBackend(backendOptions) {
     const caption = settings.caption || {};
     const rt = runtime();
     const theme = caption.theme || data.theme || 'pop';
-    await backendOptions.freePlan?.checkCaption(theme);
+    await backendOptions.freePlan?.checkCaption(theme, THEMES);
     const work = path.join(path.dirname(input), '.editor-work');
     await fsp.mkdir(work, { recursive: true });
     const runId = randomUUID().slice(0, 8);
@@ -1101,7 +1101,8 @@ function createMediaBackend(backendOptions) {
     }
     switch (command) {
       case 'create_clips': return exclusive('create_clips', async () => {
-        await backendOptions.freePlan?.checkCaption(args.captionTemplate);
+        await backendOptions.freePlan?.checkCaption(args.captionTemplate, THEMES);
+        await backendOptions.freePlan?.useGeneration();
         const live = await readLiveProject(args.inputPath);
         return live ? generateLiveProject(args, live) : createClips(args);
       });

@@ -3,7 +3,7 @@ import { supabase, supabasePublishableKey } from "./supabase";
 const STATE_KEY = "snip-ai.store-license.v1";
 const DEVICE_KEY = "snip-ai.install-id.v1";
 export const UPGRADE_LABEL = "Unlock in just ₹99";
-export type FreePlan = { paid: boolean; remaining: number | null };
+export type FreePlan = { paid: boolean; remaining: number | null; generationsRemaining: number | null };
 export const isTypographyCaption = (theme: string) => theme.startsWith("capsnip:");
 
 export function getFreePlan() {
