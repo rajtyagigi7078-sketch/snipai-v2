@@ -1195,7 +1195,7 @@ function createMediaBackend(backendOptions) {
       default: throw new Error(`Unsupported desktop command: ${command}`);
     }
   }
-  return { invoke, cancel, shutdown, runtime, probe };
+  return { invoke, cancel, shutdown, runtime, probe, isBusy: () => activeOperation };
 }
 
 module.exports = { createMediaBackend, THEMES, FONTS };
