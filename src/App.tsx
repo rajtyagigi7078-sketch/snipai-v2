@@ -54,6 +54,7 @@ import "./CompactWorkspace.css";
 import {SplitScreen, type CropRegion} from './SplitScreen';
 import SourceTimeline, { type SourceLayers, type SourceLayerTool } from "./editor/SourceTimeline";
 import { PostTemplateFrame, PostTemplateSettings } from "./editor/PostTemplates";
+import { AppUpdatePanel, useAppUpdate } from "./AppUpdate";
 import type { PostTemplate } from "./editor/editorModel";
 
 const CaptionThemePreview = lazy(() => import("./CaptionThemePreview"));
@@ -432,6 +433,7 @@ export function SettingsPage({
   onReset,
   freePlan,
   onUpgrade,
+  appUpdate,
 }: {
   defaultFormat: Format;
   setDefaultFormat: (value: Format) => void;
@@ -444,6 +446,7 @@ export function SettingsPage({
   onReset: () => void;
   freePlan?: FreePlan | null;
   onUpgrade?: () => void;
+  appUpdate?: React.ReactNode;
 }) {
   return (
     <section className="workspace-page settings-page">
@@ -457,6 +460,7 @@ export function SettingsPage({
       </div>
 
       <div className="settings-grid">
+        {appUpdate}
         <div className="settings-card">
           <div className="settings-card-title"><div className="settings-card-icon"><Film size={17} /></div><div><strong>Generation defaults</strong><span>Starting values for Create.</span></div></div>
           <label className="settings-label">Default video format</label>
@@ -576,6 +580,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
   const [isDownloading, setIsDownloading] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
   const [liveCount, setLiveCount] = useState(5);
+  const appUpdate = useAppUpdate();
   const [liveBoundaries, setLiveBoundaries] = useState<number[]>([]);
   const [downloadPreview, setDownloadPreview] = useState<{ title: string; thumbnail: string } | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<{
@@ -1418,6 +1423,8 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
   return (
     <>
       <ErrorModal message={errorMessage} onDismiss={()=>setErrorMessage('')} onPickVideo={()=>{resetVideo();void handleBrowse();}}/>
+      {appUpdate.status?.update && workspacePage!=="settings" && !workflowBusy &&
+        <button type="button" className="app-update-notice primary-small" onClick={()=>navigateTo("settings")}>Update available</button>}
       <div className="app-shell">
       <aside className="sidebar" style={{ width: 76, minWidth: 76, maxWidth: 76, flex: "0 0 76px" }}>
         <div className="brand">
@@ -2028,6 +2035,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
           />
         ) : workspacePage === "settings" ? (
           <SettingsPage
+            appUpdate={window.snipaiDesktop && <AppUpdatePanel state={appUpdate} busy={workflowBusy || editorDirty || editorBusy}/>}
             freePlan={freePlan}
             onUpgrade={onUpgrade}
             defaultFormat={defaultFormat}
