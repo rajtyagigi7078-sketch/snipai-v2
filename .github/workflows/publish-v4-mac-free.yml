@@ -1,0 +1,45 @@
+name: Publish verified Snip AI v4 macOS Free installers
+on:
+  push:
+    branches:
+      - release-staging/v4.0.0-macos-free-publish
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: "47075114041"
+      TAG: v4.0.0-macos-free
+      TARGET: 04ae6fa
+    steps:
+      - name: Verify successful build and download installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run watch "$RUN_ID" --exit-status --interval 20
+          test "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = success
+          gh run download "$RUN_ID" --name macos-installer-macos-15 --dir arm
+          gh run download "$RUN_ID" --name macos-installer-macos-15-intel --dir intel
+          mkdir assets
+          cp "$(find arm -name Snip-AI-Free-4.0.0-mac-arm64.dmg -type f)" assets/
+          cp "$(find intel -name Snip-AI-Free-4.0.0-mac-x64.dmg -type f)" assets/
+          cd assets
+          sha256sum *.dmg > SHA256SUMS-macos-free.txt
+      - name: Publish tested assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$(gh api "repos/$GH_REPO/commits/$TARGET" --jq .sha)"
+          cat > release-notes.md <<'NOTES'
+          Snip AI V4 Free for macOS. Choose Apple Silicon or Intel.
+
+          Free includes 15 Snip AI caption presets, 10 link imports and 10 generations per rolling 24 hours. Preview editing and additional caption styles require an upgrade.
+
+          Both builds passed native generation, export and packaged Free workspace launch on macOS runners. These images are not Apple-notarized.
+          NOTES
+          gh release create "$TAG" assets/* --target "$target" --title 'Snip AI V4 Free · macOS' --notes-file release-notes.md --latest=false
