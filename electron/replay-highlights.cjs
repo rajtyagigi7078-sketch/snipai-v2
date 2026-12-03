@@ -14,11 +14,11 @@ function manualStarts(input, duration, count) {
   return starts;
 }
 
-function replayWindows({ chat, transcript, starts, duration, count, seconds }) {
+function replayWindows({ chat, transcript, starts, duration, count, seconds, chatOnly = false }) {
   const bins = new Map();
   const bucket = time => {
     const key = Math.floor(time / 10);
-    if (!bins.has(key)) bins.set(key, { key, chat: 0, words: 0, hook: false });
+    if (!bins.has(key)) bins.set(key, { key, authors: new Set(), words: 0, hook: false });
     return bins.get(key);
   };
   if (!starts.length) {
@@ -31,9 +31,11 @@ function replayWindows({ chat, transcript, starts, duration, count, seconds }) {
         for (const action of actions) {
           const time = Number(action.videoOffsetTimeMsec) / 1000;
           if (Number.isFinite(time) && time >= 0 && time < duration) {
-            bucket(time).chat += action.actions.filter(item =>
-              item.addChatItemAction?.item?.liveChatTextMessageRenderer ||
-              item.addChatItemAction?.item?.liveChatPaidMessageRenderer).length;
+            for (const item of action.actions || []) {
+              const chatItem = item.addChatItemAction?.item;
+              const message = chatItem?.liveChatTextMessageRenderer || chatItem?.liveChatPaidMessageRenderer;
+              if (message?.authorExternalChannelId) bucket(time).authors.add(message.authorExternalChannelId);
+            }
           }
         }
       } catch { /* Ignore malformed or incomplete chat records. */ }
@@ -55,20 +57,23 @@ function replayWindows({ chat, transcript, starts, duration, count, seconds }) {
   const candidates = starts.length ? starts.map(time => ({ time, score: 1 })) : [...bins.values()].map(signal => {
     let nearbyChat = 0;
     for (let delta = -6; delta <= 6; delta++) {
-      if (delta) nearbyChat += bins.get(signal.key + delta)?.chat || 0;
+      if (Math.abs(delta) > 1) nearbyChat += bins.get(signal.key + delta)?.authors.size || 0;
     }
-    const spike = signal.chat >= 3 ? Math.max(0, signal.chat / (2 + nearbyChat / 12) - 1) : 0;
+    const chatRate = signal.authors.size;
+    const spike = chatRate >= 3 ? Math.max(0, chatRate / (2 + nearbyChat / 10) - 1) : 0;
     return {
       time: signal.key * 10 - (spike ? seconds / 3 : 4),
+      spike,
       score: Math.min(10, spike) + (signal.words >= 4 ? Math.min(2, signal.words / 16) + Number(signal.hook) : 0),
     };
-  }).filter(candidate => candidate.score > 0).sort((a, b) => b.score - a.score);
+  }).filter(candidate => chatOnly ? candidate.spike > 0 : candidate.score > 0)
+    .sort((a, b) => Number(b.spike > 0) - Number(a.spike > 0) || b.score - a.score);
   const selected = [];
   const length = Math.min(duration, seconds);
   for (const { time } of candidates) {
     const start = starts.length ? time : Math.max(0, Math.min(time, duration - length));
     const end = Math.min(duration, start + seconds);
-    if (end - start < 10 || selected.some(window => start < window.end && end > window.start)) continue;
+    if (end - start + .001 < seconds || selected.some(window => start < window.end && end > window.start)) continue;
     selected.push({ start, end });
     if (selected.length === count) break;
   }

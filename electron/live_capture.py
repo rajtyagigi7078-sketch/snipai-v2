@@ -1,6 +1,6 @@
 """Capture bounded windows from a live HLS DVR using chat timestamps."""
 import argparse
-from collections import deque
+from collections import defaultdict, deque
 from datetime import datetime
 import json
 from pathlib import Path
@@ -96,13 +96,26 @@ def messages(value):
             yield from messages(child)
 
 
-def score_chat_window(recent, latest, baseline):
-    current = [stamp for stamp, _ in recent if stamp >= latest - 15]
-    rate = len({user for stamp, user in recent if stamp >= latest - 15})
-    average = sum(baseline) / max(1, len(baseline))
-    if rate >= max(3, average * 1.6 + 1):
-        return sorted(current)[len(current) // 2], rate
-    return None, rate
+def historical_highlights(chat, video, audio, duration, excluded):
+    edge = common_live_edge(video, audio)
+    if edge is None:
+        return []
+    earliest = max(video[0][0], audio[0][0])
+    rates = {key: len(users) for key, users in chat.items()}
+    candidates = []
+    for key, rate in rates.items():
+        baseline = sum(rates.get(key + offset, 0) for offset in range(-6, 7)
+                       if abs(offset) > 1) / 10
+        if rate < max(3, baseline * 1.6 + 1):
+            continue
+        peak = key * 10 + 5
+        end = min(edge, max(earliest + duration, peak + duration / 3))
+        start = end - duration
+        if not start <= peak < end or start < earliest or any(start < b and end > a for a, b in excluded):
+            continue
+        if window(video, start, end) and window(audio, start, end):
+            candidates.append((rate / (1 + baseline), end))
+    return [end for _, end in sorted(candidates, reverse=True)]
 
 
 def run(args):
@@ -141,7 +154,7 @@ def run(args):
                     return
                 chat_connection["state"] = "connecting" if attempt == 0 else "reconnecting"
                 if attempt:
-                    notify("Reconnecting live chat. Save moment is available.")
+                    notify("Reconnecting live chat")
                     time.sleep(min(12, 2 ** attempt))
                     if stop.exists():
                         return
@@ -153,7 +166,7 @@ def run(args):
                     continue
             chat_connection["state"] = "unavailable"
             if not stop.exists():
-                notify("Live chat unavailable. Use Save moment to continue.")
+                notify("Live chat unavailable")
 
 
         has_chat = "live_chat" in info.get("subtitles", {})
@@ -164,12 +177,13 @@ def run(args):
             return
 
         started = time.time()
-        notify("Watching live chat" if has_chat else "Chat unavailable. Use Save moment.")
-        recent = deque()
-        baseline = deque(maxlen=12)
+        if not has_chat:
+            raise ValueError("Live chat unavailable: YouTube did not expose chat for this stream.")
+        notify("Scanning available chat for DVR highlights")
+        chat = defaultdict(set)
         next_sample = started
-        chat_watermark = 0
-        last_end = 0
+        saved = []
+        rejected = []
         read_offsets = {}
         next_status = started + 15
         requested = deque()
@@ -188,48 +202,49 @@ def run(args):
                                 break
                             read_offsets[attempt] = stream.tell()
                             try:
-                                recent.extend((t, user) for t, user in messages(json.loads(line)) if t > started - 60)
+                                for stamp, user in messages(json.loads(line)):
+                                    chat[int(stamp // 10)].add(user)
                             except (ValueError, TypeError):
                                 continue
                     break
-            latest = max((stamp for stamp, _ in recent), default=0)
-            recent = deque(dict.fromkeys((stamp, user) for stamp, user in recent if stamp >= latest - 35))
             if now >= next_status and not requested:
                 elapsed = int(now - started)
                 state = chat_connection["state"]
                 if not has_chat or state == "unavailable":
-                    message = "Chat unavailable · Use Save moment"
-                elif state == "reconnecting" and now - latest > 60:
-                    message = "Reconnecting chat · Use Save moment anytime"
-                elif latest and now - latest <= 60:
-                    message = "Watching chat for a new moment"
+                    message = "Chat disconnected · checking available highlights"
+                elif state == "reconnecting":
+                    message = "Reconnecting chat"
                 else:
-                    message = "Waiting for recent chat · Use Save moment anytime"
+                    message = "Waiting for distinct chat highlights"
                 notify(f"{message} · {elapsed // 60}:{elapsed % 60:02} elapsed", count=count)
                 next_status = now + 15
-            if recent and now >= next_sample and latest > chat_watermark:
-                peak, rate = score_chat_window(recent, latest, baseline)
-                if peak is not None and peak > last_end and not requested:
-                    requested.append((peak, "chat", time.monotonic()))
-                baseline.append(rate)
-                chat_watermark = latest
+            if not requested and now >= next_sample:
                 next_sample = now + 5
+                try:
+                    video_rows, audio_rows = read(video), read(audio)
+                    earliest = max(video_rows[0][0], audio_rows[0][0])
+                    chat = defaultdict(set, ((key, users) for key, users in chat.items() if key * 10 + 10 >= earliest))
+                    candidates = historical_highlights(chat, video_rows, audio_rows, args.seconds, saved + rejected)
+                    if candidates:
+                        requested.append((candidates[0], "chat", time.monotonic()))
+                    elif chat_connection["state"] == "unavailable":
+                        notify("Live chat disconnected. No further complete chat highlights are available.", count=count)
+                        break
+                except (IndexError, OSError, ValueError):
+                    pass
             if manual.exists():
                 manual.unlink(missing_ok=True)
                 if not any(kind == "manual" for _, kind, _ in requested):
                     requested.append((now, "manual", time.monotonic()))
             if requested:
                 peak, kind, queued_at = requested[0]
-                end = peak + (args.seconds / 3 if kind == "chat" else 0)
+                end = peak
                 start = end - args.seconds
-                if kind == "chat" and start < last_end:
-                    requested.popleft()
-                    continue
                 if now >= end:
                     try:
                         video_rows, audio_rows = read(video), read(audio)
                         if kind == "manual":
-                            selected = latest_complete_window(video_rows, audio_rows, peak, last_end, args.seconds)
+                            selected = latest_complete_window(video_rows, audio_rows, peak, max((b for _, b in saved), default=0), args.seconds)
                             if selected:
                                 start, end, v, a = selected
                             else:
@@ -252,22 +267,32 @@ def run(args):
                                             "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                                             "-c:a", "aac", "-movflags", "+faststart", str(partial)],
                                            check=True, timeout=75, capture_output=True)
+                            ffprobe = Path(args.ffmpeg).with_name("ffprobe" + Path(args.ffmpeg).suffix)
+                            probe = subprocess.run([str(ffprobe), "-v", "error", "-show_entries",
+                                                    "format=duration:stream=codec_type", "-of", "json", str(partial)],
+                                                   check=True, timeout=15, capture_output=True)
+                            media = json.loads(probe.stdout)
+                            if (abs(float(media["format"]["duration"]) - args.seconds) > .25
+                                    or {stream["codec_type"] for stream in media["streams"]} != {"video", "audio"}):
+                                raise ValueError("Incomplete audio or video in the DVR window.")
                             partial.replace(output)
                             count += 1
-                            last_end = end
+                            saved.append((start, end))
                             requested.popleft()
                             misses = 0
                             notify("Moment ready", count=count, file=output.name, capturedFrom=kind)
                         elif time.monotonic() - queued_at > (12 if kind == "manual" else 30):
                             requested.popleft()
+                            rejected.append((start, end))
                             if kind == "manual":
                                 notify("No complete recent window yet. Wait for more footage, then use Save moment.", count=count)
                             else:
-                                notify("Chat moment is outside the playable DVR range. Use Save moment for recent footage.", count=count)
+                                notify("Chat moment left the playable DVR range. Looking for another highlight.", count=count)
                     except Exception as error:
                         misses += 1
                         if misses >= 2:
                             requested.popleft()
+                            rejected.append((start, end))
                             misses = 0
                             notify("Could not fetch that DVR window. Waiting for another moment.", count=count)
                             print(type(error).__name__, flush=True)
@@ -277,15 +302,17 @@ def run(args):
                                 notify("DVR connection ended", count=count)
                                 break
             time.sleep(1)
-        notify("Capture finished" if stop.exists() or count >= args.count else "Capture window ended", count=count)
+        if count == 0 and not stop.exists():
+            raise ValueError("No chat highlights found: No distinct, complete DVR window matched the available chat.")
+        notify("Capture finished" if stop.exists() or count >= args.count else "Capture ended before the requested count", count=count)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for param in ("url", "folder", "node", "ffmpeg"):
         parser.add_argument("--" + param, required=True)
-    parser.add_argument("--count", type=int, choices=[1, 5, 10], default=5)
-    parser.add_argument("--seconds", type=int, choices=[30, 60], default=30)
+    parser.add_argument("--count", type=int, choices=range(1, 11), default=5)
+    parser.add_argument("--seconds", type=int, choices=[30, 60], default=60)
     parser.add_argument("--check", action="store_true")
     try:
         run(parser.parse_args())

@@ -3,7 +3,7 @@ async function main(){
  const release=path.resolve('release-mac');
  const free=process.env.SNIP_MAC_EDITION==='free';
  const name=free?'Snip AI Free':'Snip AI';
- const directory=fs.readdirSync(release).find(name=>fs.existsSync(path.join(release,name,name+'.app')));
+ const directory=fs.readdirSync(release).find(entry=>fs.existsSync(path.join(release,entry,name+'.app')));
  if(!directory)throw Error('Packaged Mac app is missing');
  const app=path.join(release,directory,name+'.app');
  const report=path.resolve('.build/mac-ui-smoke');fs.mkdirSync(report,{recursive:true});
@@ -13,7 +13,7 @@ async function main(){
  const exited=new Promise(resolve=>child.once('close',resolve));
  try{
   for(let i=0;i<60;i++){
-   if(fs.existsSync(path.join(report,'electron-ui.png'))){const result=JSON.parse(fs.readFileSync(path.join(report,'ui-ready.json'),'utf8'));if(result.screen!==(free?'workspace':'activation')||result.version!=='4.0.0'||!result.packaged)throw Error('Unexpected packaged screen: '+JSON.stringify(result));console.log('PACKAGED_MAC_UI_PASS',result);return;}
+   if(fs.existsSync(path.join(report,'electron-ui.png'))){const result=JSON.parse(fs.readFileSync(path.join(report,'ui-ready.json'),'utf8'));if(result.screen!==(free?'workspace':'activation')||result.version!==require('../package.json').version||!result.packaged)throw Error('Unexpected packaged screen: '+JSON.stringify(result));console.log('PACKAGED_MAC_UI_PASS',result);return;}
    if(launchError)throw launchError;
    if(child.exitCode!==null||child.signalCode!==null)throw Error('Packaged app exited before UI was ready');
    await new Promise(resolve=>setTimeout(resolve,1000));
