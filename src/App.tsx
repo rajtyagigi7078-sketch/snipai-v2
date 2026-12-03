@@ -575,8 +575,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
   const [youtubeLink, setYoutubeLink] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
-  const liveCount = 5;
-  const [finishingLive, setFinishingLive] = useState(false);
+  const [liveCount, setLiveCount] = useState(5);
   const [liveBoundaries, setLiveBoundaries] = useState<number[]>([]);
   const [downloadPreview, setDownloadPreview] = useState<{ title: string; thumbnail: string } | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<{
@@ -1018,7 +1017,6 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
     downloadInFlightRef.current = true;
     cancelDownloadRef.current = false;
     setLiveMode(capture);
-    setFinishingLive(false);
     setIsDownloading(true);
     setDownloadPreview(null);
     setDownloadProgress({ percent: null, downloadedBytes: 0, totalBytes: null, speed: "", eta: "", stage: "Connecting to YouTube" });
@@ -1026,7 +1024,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
     try {
       type CapturedProject = { path: string; boundaries: number[]; skipped?: number };
       const imported = await invoke<string | CapturedProject>("download_youtube",
-        window.snipaiDesktop ? { url: link, autoReplay: true, capture, count: liveCount, seconds: 30 } : { url: link });
+        window.snipaiDesktop ? { url: link, autoReplay: true, capture, count: liveCount, seconds: 60 } : { url: link });
       const live = typeof imported === "object" ? imported : null;
       const downloadedPath = typeof imported === "string" ? imported : live?.path;
 
@@ -1042,7 +1040,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
       if (live) {
         setLiveBoundaries(live.boundaries);
         setRequestedClips(live.boundaries.length);
-        if (live.skipped) setErrorMessage(`Opened ${live.boundaries.length} playable moments. ${live.skipped} incomplete captures were skipped.`);
+        if (live.skipped) setErrorMessage(`Opened ${live.boundaries.length} playable moments. No additional usable 60-second highlights were available for the remaining ${live.skipped} clips.`);
       }
     } catch (error) {
       setDownloadPreview(previousDownloadPreview);
@@ -1059,7 +1057,6 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
       cancelDownloadRef.current = false;
       setIsStoppingDownload(false);
       setIsDownloading(false);
-      setFinishingLive(false);
       setDownloadProgress({ percent: null, downloadedBytes: 0, totalBytes: null, speed: "", eta: "", stage: "Ready" });
       if (freePlan) void onRefreshPlan?.();
     }
@@ -1692,7 +1689,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
                   <div className="transfer-card-body">
                     {downloadPreview && <strong className="transfer-card-title" title={downloadPreview.title}>{downloadPreview.title}</strong>}
                     <div className="transfer-card-status">
-                      <span role="status">{finishingLive ? "Preparing captured moments…" : downloadProgress.stage}</span>
+                      <span role="status">{downloadProgress.stage}</span>
                       {liveMode ? (
                         <span aria-hidden="true">{Math.min(liveCount, downloadProgress.savedMoments ?? 0)}/{liveCount}</span>
                       ) : downloadProgress.percent != null && (
@@ -1708,18 +1705,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
                     {!liveMode && transferDetails.length > 0 && <small>{transferDetails.join(" · ")}</small>}
                   </div>
                   <div className="transfer-card-actions">
-                    {liveMode && (downloadProgress.acceptingMoments || finishingLive) && <>
-                      <button type="button" className="ghost-page-button" disabled={!downloadProgress.acceptingMoments || finishingLive || isStoppingDownload}
-                        onClick={() => void invoke("save_live_moment").catch(error => setErrorMessage(String(error)))}>Save moment</button>
-                      <button type="button" className="primary-small"
-                        disabled={!downloadProgress.acceptingMoments || !downloadProgress.savedMoments || finishingLive || isStoppingDownload}
-                        onClick={() => {
-                          setFinishingLive(true);
-                          void invoke<boolean>("finish_live_capture").then(accepted => { if (!accepted) setFinishingLive(false); })
-                            .catch(error => { setFinishingLive(false); setErrorMessage(String(error)); });
-                        }}>Use captured moments</button>
-                    </>}
-                    <button type="button" className="ghost-page-button" disabled={isStoppingDownload || finishingLive}
+                    <button type="button" className="ghost-page-button" disabled={isStoppingDownload}
                       onClick={() => void cancelYoutubeDownload()}>
                       {isStoppingDownload ? "Stopping…" : liveMode ? "Cancel capture" : "Cancel download"}
                     </button>
@@ -1748,6 +1734,11 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
                     {window.snipaiDesktop && <button type="button" className="primary-small"
                       disabled={!youtubeLink.trim()} onClick={() => void handleYoutubeLink(true)}>Live capture</button>}
                   </div>
+                  {window.snipaiDesktop && youtubeLink.trim() && <label className="live-clip-count">Live clips
+                    <select aria-label="Number of live clips" value={liveCount} onChange={event => setLiveCount(Number(event.target.value))}>
+                      {Array.from({ length: 10 }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count}</option>)}
+                    </select>
+                  </label>}
                   {freePlan && <div className="free-link-quota" role="status">{freePlan.remaining} of 10 YouTube links available in 24 hours{freePlan.remaining === 0 && <> · <button type="button" onClick={onUpgrade}>{UPGRADE_LABEL}</button></>}</div>}
                   <div className="upload-note">Processing happens locally on your computer</div>
                 </div>

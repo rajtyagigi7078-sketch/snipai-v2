@@ -1290,6 +1290,7 @@ def select_progressively(video, duration, language, count):
     selected, segments = [], []
     fallback = []
     live_fallback = []
+    live_window_fallback = []
     live_mode = os.environ.get("SNIP_AI_LIVE_WINDOW") == "1"
     scanned = 0.0
     fresh_audio = 0.0
@@ -1358,6 +1359,19 @@ def select_progressively(video, duration, language, count):
                 fresh_audio += span
             scanned += span
             seen_speech |= transcript.get("transcription_status") == "no_words" or bool(transcript.get("segments"))
+            if live_mode:
+                length = min(span, desired or 30)
+                speech = transcript["segments"]
+                starts = [0.0, *(min(max(0.0, item["start"] - .2), span - length) for item in speech)]
+                def speech_coverage(first):
+                    return sum(max(0, min(first + length, item["end"]) - max(first, item["start"])) for item in speech)
+                first = max(starts, key=speech_coverage)
+                live_window_fallback.append(({
+                    "start": round(start + first, 3), "end": round(start + first + length, 3),
+                    "score": speech_coverage(first), "selection_tier": "live_capture",
+                    "text": " ".join(item.get("text", "") for item in speech
+                                     if item["start"] < first + length and item["end"] > first),
+                }, transcript, start))
             if not transcript.get("segments"):
                 continue
             seen_words = True
@@ -1464,6 +1478,19 @@ def select_progressively(video, duration, language, count):
         if eligible:
             accept(*max(eligible, key=lambda entry: entry[0]["score"]))
             print("SNIP_GENERATION_WARNING: A live moment used a cut aligned to the transcript.", flush=True)
+    if not selected and live_window_fallback:
+        eligible = [entry for entry in live_window_fallback
+                    if not any(overlaps(entry[0], interval) for interval in excluded_history)]
+        if eligible:
+            cut, transcript, offset = max(eligible, key=lambda entry: entry[0]["score"])
+            cut["skip_captions"] = not any(
+                word["start"] + offset < cut["end"] and word["end"] + offset > cut["start"]
+                for segment in transcript["segments"] for word in segment.get("words", [])
+            )
+            accept(cut, transcript, offset)
+            warning = ("A live highlight used the best available speech in its capture window."
+                       if not cut["skip_captions"] else "A live highlight was saved without captions because no reliable words were found.")
+            print(f"SNIP_GENERATION_WARNING: {warning}", flush=True)
     transcript_path = WORK_DIR / "transcript.json"
     segments.sort(key=lambda segment: segment["start"])
     transcript_path.write_text(json.dumps({"duration": duration, "segments": segments}), encoding="utf-8")
