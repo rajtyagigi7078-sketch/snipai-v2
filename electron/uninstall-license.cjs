@@ -3,15 +3,20 @@ const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const releaseUrl = 'https://lhwvxzumettopbydrysl.supabase.co/functions/v1/store-release-license';
+const activationUrl = releaseUrl.replace('store-release-license', 'store-activate-license');
 
 function createUninstallLicense(profile, encryption, request = fetch) {
   const credential = join(profile, 'uninstall-license.bin');
   const marker = join(profile, 'license-released');
 
-  async function save({key, deviceId, publishableKey}) {
-    if (!encryption.isEncryptionAvailable()) throw new Error('Windows credential protection is unavailable.');
+  function validate({key, deviceId, publishableKey}) {
     if (!/^SNIP-AI-[A-Z0-9-]{8,80}$/.test(key) || !/^[a-f0-9-]{32,64}$/i.test(deviceId) ||
         !/^(sb_publishable_[\w-]+|eyJ[\w.-]+)$/.test(publishableKey)) throw new Error('Invalid uninstall credential.');
+  }
+
+  async function save({key, deviceId, publishableKey}) {
+    if (!encryption.isEncryptionAvailable()) throw new Error('Windows credential protection is unavailable.');
+    validate({key, deviceId, publishableKey});
     const temp = credential + '.' + randomUUID();
     try {
       await writeFile(temp, encryption.encryptString(JSON.stringify({key, deviceId, publishableKey})));
@@ -19,6 +24,33 @@ function createUninstallLicense(profile, encryption, request = fetch) {
       await rm(marker, {force:true});
     } finally {
       await rm(temp, {force:true});
+    }
+  }
+
+  async function activate(activation) {
+    validate(activation);
+    if (!encryption.isEncryptionAvailable()) throw new Error('Windows credential protection is unavailable.');
+    const { key, deviceId, publishableKey } = activation;
+    const response = await request(activationUrl, {
+      method: 'POST',
+      headers: { apikey: publishableKey, 'Content-Type': 'application/json', ...(publishableKey.startsWith('eyJ') ? { Authorization: 'Bearer ' + publishableKey } : {}) },
+      body: JSON.stringify({ product_slug: 'snip-ai', license_key: key, device_id: deviceId }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.active !== true || data.product_slug !== 'snip-ai') {
+      throw new Error(data?.error || 'This key could not activate Snip AI.');
+    }
+    await save(activation);
+    return { active: true, product_slug: 'snip-ai', key_last4: data.key_last4 || key.slice(-4) };
+  }
+
+  async function isActive() {
+    try {
+      validate(JSON.parse(encryption.decryptString(await readFile(credential))));
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -45,7 +77,7 @@ function createUninstallLicense(profile, encryption, request = fetch) {
     await clear();
   }
 
-  return {save, clear, release, marker};
+  return {activate, isActive, clear, release, marker};
 }
 
 module.exports = {createUninstallLicense};

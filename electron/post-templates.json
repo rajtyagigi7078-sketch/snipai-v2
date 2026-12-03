@@ -1,0 +1,14 @@
+{
+  "layout": { "width": 1080, "height": 1920, "inset": 64, "mediaTop": 692, "mediaHeight": 536, "nameTop": 96, "handleTop": 155, "hookTop": 250 },
+  "socialLayout": { "inset": 60, "mediaHeight": 540, "mediaTop": 690, "avatarX": 64, "avatarY": 330, "avatarSize": 116, "nameX": 211, "nameTop": 342, "handleTop": 404, "hookTop": 492, "footerTop": 1280 },
+  "textLayout": { "lineHeight": 35, "captionGap": 14, "usernameHeight": 42, "usernameGap": 9, "maxLift": 180 },
+  "presets": [
+    { "id": "sky-social", "name": "Sky Social", "art": "sky-social", "mark": "", "background": "#FFFFFF", "text": "#16191C", "muted": "#4B535D", "accent": "#A3DCF7" },
+    { "id": "reaction-card", "name": "Reaction Card", "art": "reaction-card", "mark": "", "background": "#F1F2F3", "text": "#252B31", "muted": "#535B62", "accent": "#5BABD7" },
+    { "id": "social-light", "name": "Social Light", "art": "social-light", "mark": "", "background": "#F3F6FD", "text": "#1C2256", "muted": "#677081", "accent": "#18AAE9" },
+    { "id": "social-indigo", "name": "Social Indigo", "art": "social-indigo", "mark": "", "background": "#242E70", "text": "#FFFFFF", "muted": "#CBD2F3", "accent": "#18AAE9" },
+    { "id": "x-clean", "name": "X Clean", "mark": "X", "background": "#FFFFFF", "text": "#111827", "muted": "#526171", "accent": "#1D9BF0" },
+    { "id": "x-dark", "name": "X Dark", "mark": "X", "background": "#0F1419", "text": "#F5F5F5", "muted": "#A6B2BD", "accent": "#1D9BF0" },
+    { "id": "headline", "name": "Headline Card", "mark": "CLIP", "background": "#152647", "text": "#F8FAFC", "muted": "#AEC1DD", "accent": "#9AC5FF" }
+  ]
+}

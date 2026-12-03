@@ -16,3 +16,71 @@ html body #root .app-shell .preview-edit-workspace .snip-editor-preview-column{p
 @media(prefers-reduced-motion:reduce){.preview-edit-workspace *{transition:none!important}}
 html body #root .app-shell .gallery-view .gallery-export-bar{display:flex!important;align-items:center;justify-content:space-between}html body #root .app-shell .gallery-view .gallery-back-button{font-size:12px!important;padding:7px 10px!important;border-radius:9px!important;border:1px solid #9bbcea29!important;background:#171f32!important;color:#bfc9e0!important}
 html body #root .app-shell .gallery-view .gallery-export-bar{position:static!important;inset:auto!important;z-index:auto!important;width:100%!important;max-width:none!important;transform:none!important;box-sizing:border-box;box-shadow:none!important}
+
+/* Let the inspector span both rows while the timeline stays under the preview. */
+html body #root#root .app-shell .gallery-view:has(.preview-edit-workspace.is-editing) {
+  height:calc(100dvh - 32px);max-width:1600px!important;padding:0!important;gap:10px;
+}
+html body #root#root .gallery-view:has(.preview-edit-workspace.is-editing) .gallery-header {
+  margin:0!important;padding:0 0 6px!important;gap:10px!important;
+}
+.gallery-view:has(.preview-edit-workspace.is-editing) .gallery-header .subtitle {display:none}
+html body #root#root .gallery-view:has(.preview-edit-workspace.is-editing) .gallery-export-bar {
+  margin:0!important;padding:6px 12px!important;min-height:0;gap:8px;
+}
+html body #root#root .gallery-view:has(.preview-edit-workspace.is-editing) .gallery-export-actions button {
+  min-height:32px!important;height:32px!important;padding:4px 12px!important;
+}
+html body #root .app-shell .preview-edit-workspace.is-editing .snip-editor-shell:has(.editor-timeline) {
+  display:grid;grid-template-columns:minmax(0,1fr) clamp(244px,25%,322px);
+  grid-template-rows:auto minmax(220px,1fr) auto auto;overflow:auto;
+}
+.preview-edit-workspace.is-editing .snip-editor-content {display:contents}
+.preview-edit-workspace.is-editing .snip-editor-header {grid-area:1 / 1 / 2 / -1}
+.preview-edit-workspace.is-editing .snip-editor-preview-column {grid-area:2 / 1;min-width:0}
+.preview-edit-workspace.is-editing .snip-editor-controls {grid-area:2 / 2 / 5 / 3;min-height:0}
+.preview-edit-workspace.is-editing .editor-timeline {
+  grid-area:3 / 1;margin:8px 12px 4px;padding:8px 4px;
+}
+.preview-edit-workspace.is-editing .editor-inline-transcript {grid-area:4 / 1;margin:0 12px 8px}
+@media(min-width:1351px) {
+  html body #root .app-shell .preview-edit-workspace.is-editing .snip-editor-shell:has(.editor-timeline) {
+    grid-template-rows:0 minmax(220px,1fr) auto auto;
+  }
+}
+@media(max-height:800px) {
+  html body #root#root .app-shell .gallery-view:has(.preview-edit-workspace.is-editing) {height:calc(100dvh - 24px)}
+}
+.preview-edit-workspace.is-editing .editor-timeline {margin-top:4px;margin-bottom:2px;padding:3px 4px}
+.preview-edit-workspace.is-editing .editor-timeline-heading {margin-bottom:4px;gap:5px}
+.preview-edit-workspace.is-editing .editor-timeline-actions :is(button,select) {min-height:23px;padding:2px 6px}
+.preview-edit-workspace.is-editing .editor-timeline-rows {max-height:90px;gap:2px}
+.preview-edit-workspace.is-editing .editor-track-lane {height:18px}
+.preview-edit-workspace.is-editing .editor-track-video .editor-track-lane {height:22px}
+.preview-edit-workspace.is-editing .snip-editor-pip-frame {pointer-events:none;cursor:default}
+
+/* Full portrait frames in a vertically scrolling overview. */
+html body #root#root .app-shell .gallery-view:has(.preview-edit-workspace.is-overview) {
+  height:calc(100dvh - 32px);max-width:1600px!important;padding:0!important;gap:10px;
+}
+html body #root .preview-edit-workspace.is-overview .gallery-grid {
+  --portrait-card-width:clamp(148px,calc((100dvh - 440px) * .5625),285px);
+  align-content:start;align-items:start;grid-auto-rows:max-content;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%, var(--portrait-card-width)), 1fr))!important;
+  gap:14px;padding:6px 10px 16px;
+  overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;
+}
+html body #root .preview-edit-workspace.is-overview .gallery-grid .clip-card {
+  display:flex;flex-direction:column;min-height:0;height:auto;max-height:none;align-self:start;
+  width:min(100%, var(--portrait-card-width));justify-self:center;
+}
+html body #root .preview-edit-workspace.is-overview .gallery-grid .clip-preview {
+  flex:none;width:100%;height:auto!important;min-height:0;max-height:none!important;aspect-ratio:9 / 16!important;
+}
+html body #root .preview-edit-workspace.is-overview .gallery-grid .clip-preview video {
+  width:100%;height:100%;max-height:none!important;object-fit:contain!important;
+}
+.preview-clip-selector .preview-show-all {width:100%;margin:0 0 8px}
+@media(max-height:800px) {
+  html body #root#root .app-shell .gallery-view:has(.preview-edit-workspace.is-overview) {height:calc(100dvh - 24px)}
+}

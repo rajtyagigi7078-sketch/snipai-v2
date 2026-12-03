@@ -1,0 +1,30 @@
+.free-upgrade-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 26px;
+  color: #eaf2ff;
+  background: #101d32;
+  border: 1px solid #36527d;
+  border-radius: 16px;
+  box-shadow: 0 20px 80px #050b16aa;
+}
+.free-upgrade-dialog::backdrop { background: #050b16bb; }
+.free-upgrade-dialog h2 { margin: 12px 0 6px; }
+.free-upgrade-dialog p { margin: 0 0 16px; color: #b4c7e4; }
+.free-upgrade-dialog button, .free-upgrade-dialog input {
+  min-height: 36px;
+  border: 1px solid #36527d;
+  border-radius: 7px;
+  background: #162641;
+  color: inherit;
+  padding: 7px 10px;
+}
+.free-upgrade-dialog button { cursor: pointer; }
+.free-upgrade-dialog button:disabled { opacity: .6; cursor: default; }
+.free-upgrade-dialog .free-upgrade-primary { background: #205eee; width: 100%; }
+.free-upgrade-close { position: absolute; inset: 12px 12px auto auto; }
+.free-upgrade-dialog form { display: grid; gap: 8px; margin: 18px 0 0; }
+.free-upgrade-dialog form button, .free-caption-lock { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.free-upgrade-dialog [role="alert"] { margin: 10px 0 0; color: #ffb7a9; }
+.free-caption-lock { color: #a8ccff; font-size: 11px; flex-shrink: 0; }
+.free-link-quota { color: #a8ccff; font-size: 12px; }
+.free-link-quota button, .free-plan-button { color: inherit; }

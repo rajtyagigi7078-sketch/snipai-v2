@@ -10,7 +10,14 @@ import { spawn } from "node:child_process";
 
 const require = createRequire(import.meta.url);
 const rootDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const runtimeRoot = app.isPackaged ? join(process.resourcesPath, "windows-runtime") : join(rootDir, ".build", "windows-runtime");
+const packageMetadata = require(join(rootDir, 'package.json'));
+const freeEdition = process.platform === 'win32' && packageMetadata.snipFreeEdition === true;
+const runtimeName = process.platform === 'darwin' ? 'macos-runtime' : 'windows-runtime';
+const runtimeRoot = app.isPackaged
+  ? packageMetadata.snipExternalMacRuntime && process.platform === 'darwin'
+    ? join('/Library/Application Support/Snip AI/Runtime', app.getVersion(), process.arch)
+    : join(process.resourcesPath, runtimeName)
+  : join(rootDir, '.build', runtimeName);
 const uninstalling = process.platform === 'win32' && process.argv.includes('--release-license-on-uninstall');
 const uninstallLicense = () => require('./uninstall-license.cjs').createUninstallLicense(app.getPath('userData'), safeStorage);
 let win;
@@ -20,7 +27,7 @@ let readyToQuit = false;
 let systemSuspended = false;
 if(!uninstalling && !app.requestSingleInstanceLock())app.quit();
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
-const mediaExtensions = new Set(['.mp4','.mov','.mkv','.webm','.avi','.png','.jpg','.jpeg','.webp','.wav','.mp3']);
+const mediaTypes = { mp4:'video/mp4', m4v:'video/mp4', mov:'video/quicktime', mkv:'video/x-matroska', webm:'video/webm', avi:'video/x-msvideo', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', wav:'audio/wav', mp3:'audio/mpeg', m4a:'audio/mp4', aac:'audio/aac', ogg:'audio/ogg', flac:'audio/flac' };
 protocol.registerSchemesAsPrivileged([{scheme:'snip-media',privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true,corsEnabled:true}}]);
 
 function log(message) {
@@ -64,13 +71,14 @@ app.whenReady().then(async()=>{
   }
   protocol.handle('snip-media',async request=>{
     const uri=new URL(request.url), target=uri.searchParams.get('path');
-    if(uri.host!=='local'||!target||!mediaExtensions.has(extname(target).toLowerCase())||!existsSync(target))return new Response('Media unavailable',{status:404});
+    const extension=target && extname(target).slice(1).toLowerCase();
+    const type=Object.hasOwn(mediaTypes, extension) && mediaTypes[extension];
+    if(uri.host!=='local'||!target||!type||!existsSync(target))return new Response('Media unavailable',{status:404});
     const file = await stat(target).catch(() => null);
     if (!file?.isFile()) return new Response(null, { status: 404 });
-    const types = { mp4:'video/mp4', mov:'video/quicktime', mkv:'video/x-matroska', webm:'video/webm', avi:'video/x-msvideo', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', wav:'audio/wav', mp3:'audio/mpeg' };
     const headers = new Headers({
       'Accept-Ranges': 'bytes',
-      'Content-Type': types[extname(target).slice(1).toLowerCase()],
+      'Content-Type': type,
     });
     const range = request.headers.get('range');
     let start = 0;
@@ -97,8 +105,13 @@ app.whenReady().then(async()=>{
   const mediaModule = require('./media.cjs');
   powerMonitor.on('suspend',()=>{systemSuspended=true;log('System suspended; media deadlines paused.');});
   powerMonitor.on('resume',()=>{systemSuspended=false;log('System resumed; media deadlines resumed.');});
-  backend = mediaModule.createMediaBackend({runtimeRoot,userData:app.getPath('userData'),downloads:app.getPath('downloads'),isSuspended:()=>systemSuspended,send:(event,payload)=>{if(win&&!win.isDestroyed())win.webContents.send(event,payload);}});
+  const freePlan = freeEdition
+    ? require('./free-plan.cjs').createFreePlan(app.getPath('userData'), () => uninstallLicense().isActive())
+    : null;
+  backend = mediaModule.createMediaBackend({runtimeRoot,freePlan,preferGpu:packageMetadata.snipWindowsCompute === 'gpu',userData:app.getPath('userData'),downloads:app.getPath('downloads'),isSuspended:()=>systemSuspended,send:(event,payload)=>{if(win&&!win.isDestroyed())win.webContents.send(event,payload);}});
   ipcMain.handle('snipai:invoke',async(_event,command,args)=>{
+    if(command==='get_free_plan') return freePlan ? freePlan.status() : null;
+    if(command==='activate_windows_license') return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
     if(command==='reset_workspace'){
       await backend.cancel();
       log('User requested workspace recovery restart; saved media and activation preserved.');
@@ -106,6 +119,7 @@ app.whenReady().then(async()=>{
       return true;
     }
     if(command==='repair_runtime'){
+      if(process.platform !== 'win32') return backend.invoke('check_runtime',{force:true});
       const installer=join(runtimeRoot,'prerequisites','VC_redist.x64.exe');
       if(!existsSync(installer))throw new Error('The bundled repair installer is missing. Reinstall the latest Snip AI.');
       const literal=installer.replaceAll("'","''");
@@ -118,8 +132,7 @@ app.whenReady().then(async()=>{
       return backend.invoke('check_runtime',{});
     }
     if(command==='save_uninstall_license') {
-      if (process.platform === 'win32') await uninstallLicense().save(args);
-      return null;
+      return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
     }
     if(command==='clear_uninstall_license') {
       if (process.platform === 'win32') await uninstallLicense().clear();
@@ -131,7 +144,7 @@ app.whenReady().then(async()=>{
       return candidate?{deviceId:candidate.deviceId,keyLast4:candidate.keyLast4}:null;
     }
     const started = Date.now();
-    const powerBlock = ['create_clips','download_youtube','render_clip_edit','read_clip_editor'].includes(command) ? powerSaveBlocker.start('prevent-app-suspension') : null;
+    const powerBlock = ['create_clips','download_youtube','capture_live','render_clip_edit','read_clip_editor','read_post_template_source'].includes(command) ? powerSaveBlocker.start('prevent-app-suspension') : null;
     log(`Media command started: ${command}`);
     try {
       const result = await backend.invoke(command,args);

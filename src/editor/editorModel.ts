@@ -1,4 +1,17 @@
 export type Position = { x: number; y: number };
+export type TimeRange = { start: number; end: number };
+export type PostTemplate = { id: string; name: string; handle: string; hook: string; logoPath?: string; borderColor?: string; captionLift?: number; usernameLift?: number; roundedVideo?: boolean; autoHook?: boolean; resolvedHook?: string; textStyle?: "plain" | "boxed" };
+export type AudioLayer = TimeRange & { id: string; src: string; offset: number; duration: number; volume: number };
+export type PipShape = "square" | "circle" | "rounded" | "diamond" | "split";
+export type PipLayer = TimeRange & { src: string; offset: number; duration: number; shape: PipShape; position: Position; crop: Position; zoom?: number; scale: number; split: number };
+
+export const EDITOR_FONTS = {
+  Poppins: "Poppins",
+  Anton: "Anton",
+  Nunito: "Nunito",
+  Oswald: "Oswald",
+  Teko: "Teko",
+} as const;
 
 export type CaptionAppearance = {
   theme: string;
@@ -17,6 +30,8 @@ export type OnScreenText = {
   position: Position;
   scale: number;
   opacity: number;
+  font?: keyof typeof EDITOR_FONTS;
+  range?: TimeRange;
 };
 
 export type LogoOverlay = {
@@ -24,6 +39,7 @@ export type LogoOverlay = {
   position: Position;
   scale: number;
   opacity: number;
+  range?: TimeRange;
 };
 
 export type EditorOverlayState = {
@@ -32,6 +48,12 @@ export type EditorOverlayState = {
   linePositions: Record<string, Position>;
   onScreenText: OnScreenText[];
   logo: LogoOverlay | null;
+  trim?: TimeRange;
+  audio?: AudioLayer[];
+  sourceVolume?: number;
+  pip?: PipLayer;
+  overlay?: PipLayer;
+  postTemplate?: PostTemplate;
 };
 
 export const DEFAULT_EDITOR_OVERLAYS: EditorOverlayState = {

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -119,6 +120,43 @@ def get_video_duration(video):
 # CACHE VALIDATION
 # ============================================================
 
+def repeated_word_blocks(words):
+    tokens = [re.sub(r"[^\w]+", "", word["text"].casefold()) for word in words]
+    i = 0
+    while i < len(tokens):
+        for size in range(1, min(6, (len(tokens) - i) // 5) + 1):
+            unit = tokens[i:i + size]
+            if not all(unit):
+                continue
+            end = i + size
+            while tokens[end:end + size] == unit:
+                end += size
+            if (end - i) // size >= 5:
+                yield i, end, size
+                i = end
+                break
+        else:
+            i += 1
+
+
+def trim_transcript_loops(segments):
+    cleaned = []
+    for segment in segments:
+        words = segment["words"]
+        loops = list(repeated_word_blocks(words))
+        if not loops:
+            cleaned.append(segment)
+            continue
+        start = 0
+        for first, last, size in [*loops, (len(words), len(words), 0)]:
+            kept = words[start:first + size * 2]
+            if kept:
+                cleaned.append({**segment, "words": kept, "start": kept[0]["start"], "end": kept[-1]["end"],
+                                "text": " ".join(word["text"] for word in kept)})
+            start = last
+    return [{**segment, "id": i} for i, segment in enumerate(cleaned)]
+
+
 def transcript_has_word_timestamps(data):
     segments = data.get("segments", [])
 
@@ -148,7 +186,7 @@ def transcribe(video_path: str, audio_language: str = "hinglish"):
 
     audio_language = (audio_language or "hinglish").strip().lower()
     language_codes = {
-        "english": "en", "hindi": "hi", "spanish": "es", "french": "fr",
+        "english": "en", "hindi": "hi", "spanish": "es", "portuguese": "pt", "french": "fr",
         "german": "de", "tamil": "ta", "telugu": "te", "bengali": "bn",
         "marathi": "mr", "gujarati": "gu", "punjabi": "pa", "kannada": "kn",
         "malayalam": "ml",
@@ -160,7 +198,7 @@ def transcribe(video_path: str, audio_language: str = "hinglish"):
         raise ValueError("SNIP_AI_HINGLISH_ENGINE must be 'swift' or 'faster-whisper'.")
     use_faster_whisper = audio_language != "hinglish" or HINGLISH_ENGINE == "faster-whisper"
     transcription_version = (
-        f"faster-whisper-{MODEL_SIZE}-{audio_language}-prompt-v1"
+        f"faster-whisper-{MODEL_SIZE}-{audio_language}-repeat-v2"
         if use_faster_whisper
         else f"{WHISPER_VERSION}-{audio_language}"
     )
@@ -623,6 +661,20 @@ def transcribe(video_path: str, audio_language: str = "hinglish"):
         print(f"Transcription device: {device.upper()} ({compute_type})", flush=True)
         segments, info = model.transcribe(str(video), **whisper_options)
         result_segments = collect_whisper_segments(segments)
+
+    if any(any(repeated_word_blocks(segment["words"])) for segment in result_segments):
+        print("Repeated speech loop detected. Retrying with shorter Whisper chunks.", flush=True)
+        try:
+            retry_segments, retry_info = model.transcribe(
+                str(video), **{**whisper_options, "chunk_length": 12,
+                               "no_repeat_ngram_size": 3, "repetition_penalty": 1.15}
+            )
+            retry_result = collect_whisper_segments(retry_segments)
+            if any(segment["words"] for segment in retry_result):
+                result_segments, info = retry_result, retry_info
+        except Exception as error:
+            print(f"Short-chunk transcription retry failed: {error}", flush=True)
+        result_segments = trim_transcript_loops(result_segments)
 
     # --------------------------------------------------------
     # VALIDATE WORD TIMING

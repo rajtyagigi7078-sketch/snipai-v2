@@ -31,7 +31,7 @@ html body #root :is(.subtitle,.option-description,.settings-card-title span,.app
 html body #root :is(h1,h2,h3){color:var(--studio-ink);letter-spacing:-.035em}
 html body #root :is(.hero-gradient,.gradient-text){background:linear-gradient(100deg,#78efcf,#85baff)!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}
 html body #root :is(.page-header-badge,.local-processing-badge,.hardware-profile-status,.history-index,.page-empty-icon,.settings-card-icon){background:#163038!important;color:#8aefdb!important;border-color:#31525b!important}
-html body #root :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea){background-color:#0c1622!important;border-color:#30465c!important;color:#e7f2ff!important;border-radius:10px!important}
+html body #root :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea):not(.post-canvas-edit){background-color:#0c1622!important;border-color:#30465c!important;color:#e7f2ff!important;border-radius:10px!important}
 html body #root :is(input[type=range],input[type=checkbox],meter){accent-color:var(--studio-accent)}
 html body #root .split-toggle{background:linear-gradient(105deg,#1c3a43,#152635)!important;border-color:#3c626b!important;color:#b5ffec!important}
 html body #root :is(.render-overlay,.finish-overlay){background:#050a12e8!important}

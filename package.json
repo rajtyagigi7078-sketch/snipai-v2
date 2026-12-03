@@ -1,13 +1,14 @@
 {
   "name": "clipper",
   "private": true,
-  "version": "3.5.0",
+  "version": "4.0.0",
   "description": "Snip AI local video clipping and caption editor",
   "author": "Snip Store",
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node --test electron/editor-save.test.cjs",
     "build": "node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
     "tauri": "tauri",
