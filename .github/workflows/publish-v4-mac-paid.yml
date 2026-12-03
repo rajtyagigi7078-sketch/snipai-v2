@@ -1,0 +1,44 @@
+name: Publish verified Snip AI v4 macOS paid installers
+on:
+  push:
+    branches:
+      - release-staging/v4.0.0-macos-publish
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: "47069193279"
+      TAG: v4.0.0-macos
+      TARGET: 1825101
+    steps:
+      - name: Verify successful build and download installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = success
+          gh run download "$RUN_ID" --name macos-installer-macos-15 --dir arm
+          gh run download "$RUN_ID" --name macos-installer-macos-15-intel --dir intel
+          mkdir assets
+          cp "$(find arm -name Snip-AI-4.0.0-mac-arm64.dmg -type f)" assets/
+          cp "$(find intel -name Snip-AI-4.0.0-mac-x64.dmg -type f)" assets/
+          cd assets
+          sha256sum *.dmg > SHA256SUMS-macos.txt
+      - name: Publish tested assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$(gh api "repos/$GH_REPO/commits/$TARGET" --jq .sha)"
+          cat > release-notes.md <<'NOTES'
+          Snip AI 4.0.0 for macOS. Choose Apple Silicon (arm64) or Intel (x64).
+
+          Both builds passed native offline generation and export checks and launched as packaged apps on macOS runners. The speech and video runtime is included.
+
+          These builds are not Apple-notarized. macOS may show a Gatekeeper warning.
+          NOTES
+          gh release create "$TAG" assets/* --target "$target" --title 'Snip AI v4 · macOS' --notes-file release-notes.md --latest=false
