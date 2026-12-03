@@ -109,7 +109,11 @@ app.whenReady().then(async()=>{
     ? require('./free-plan.cjs').createFreePlan(app.getPath('userData'), () => uninstallLicense().isActive())
     : null;
   backend = mediaModule.createMediaBackend({runtimeRoot,freePlan,preferGpu:packageMetadata.snipWindowsCompute === 'gpu',userData:app.getPath('userData'),downloads:app.getPath('downloads'),isSuspended:()=>systemSuspended,send:(event,payload)=>{if(win&&!win.isDestroyed())win.webContents.send(event,payload);}});
+  const updater=require('./app-updates.cjs').createUpdater({app,shell,free:freeEdition,busy:()=>backend.isBusy(),
+    progress:value=>{if(win&&!win.isDestroyed())win.webContents.send('app-update-progress',value);}});
   ipcMain.handle('snipai:invoke',async(_event,command,args)=>{
+    if(command==='check_app_update') return updater.check();
+    if(command==='install_app_update') return updater.install(args.version);
     if(command==='get_free_plan') return freePlan ? freePlan.status() : null;
     if(command==='activate_windows_license') return (process.platform === 'win32' || freeEdition) ? uninstallLicense().activate(args) : null;
     if(command==='reset_workspace'){

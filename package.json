@@ -1,7 +1,7 @@
 {
   "name": "clipper",
   "private": true,
-  "version": "4.0.2",
+  "version": "4.0.3",
   "description": "Snip AI local video clipping and caption editor",
   "author": "Snip Store",
   "type": "module",
