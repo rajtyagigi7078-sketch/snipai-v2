@@ -45,10 +45,10 @@ function createFreePlan(profile, hasLicense, now = () => new Date()) {
       const time = now().getTime();
       const usage = await readUsage(time);
       if (usage[kind].length >= LIMIT) {
-        throw new Error(`You have used all 10 free \${label} in the last 24 hours. \${UPGRADE_MESSAGE}.`);
+        throw new Error(`You have used all 10 free ${label} in the last 24 hours. ${UPGRADE_MESSAGE}.`);
       }
       usage[kind].push(time);
-      const temporary = `\${ledger}.\${randomUUID()}.tmp`;
+      const temporary = `${ledger}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, JSON.stringify(usage));
         await rename(temporary, ledger);
@@ -62,12 +62,12 @@ function createFreePlan(profile, hasLicense, now = () => new Date()) {
 
   async function checkCaption(theme, included) {
     if (theme && theme !== 'none' && !included.includes(theme) && !(await hasLicense())) {
-      throw new Error(`This caption style is locked. \${UPGRADE_MESSAGE}.`);
+      throw new Error(`This caption style is locked. ${UPGRADE_MESSAGE}.`);
     }
   }
 
   async function checkPreviewEditor() {
-    if (!(await hasLicense())) throw new Error(`Preview editor is locked. \${UPGRADE_MESSAGE}.`);
+    if (!(await hasLicense())) throw new Error(`Preview editor is locked. ${UPGRADE_MESSAGE}.`);
   }
 
   return { status, useLink: () => consume('links', 'link imports'), useGeneration: () => consume('generations', 'generations'), checkCaption, checkPreviewEditor };
