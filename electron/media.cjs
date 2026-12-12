@@ -1165,7 +1165,7 @@ function createMediaBackend(backendOptions) {
       case 'cancel_timeline_waveform': waveformRequests.get(args.requestId)?.abort(); return null;
       case 'get_hardware_profile': {
         const rt = runtime();
-        const result = await run(rt.python, [path.join(rt.pipeline, 'hardware_profile.py'), ...(args.forceDetect ? ['--force'] : [])], { env: environment(rt), timeout: 30000 });
+        const result = await run(rt.python, [path.join(rt.pipeline, 'hardware_profile.py'), ...(args.forceDetect ? ['--force'] : [])], { env: environment(rt), timeout: 90000 });
         const json = result.stdout.split(/\r?\n/).find(s => s.startsWith('SNIP_AI_HARDWARE_PROFILE='));
         if (!json) throw new Error('Hardware detection did not return a profile.');
         return JSON.parse(json.slice('SNIP_AI_HARDWARE_PROFILE='.length));

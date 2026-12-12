@@ -24,7 +24,7 @@ def profile_path():
 def read_profile():
     try:
         data = json.loads(profile_path().read_text(encoding="utf-8"))
-        if data.get("version") == PROFILE_VERSION:
+        if isinstance(data, dict) and data.get("version") == PROFILE_VERSION:
             return data
     except (OSError, ValueError, TypeError):
         pass

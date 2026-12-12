@@ -530,7 +530,7 @@ function App({ freePlan = null, onUpgrade, onRefreshPlan }: { freePlan?: FreePla
       const profile = await invoke<HardwareProfile>("get_hardware_profile", { forceDetect });
       setHardwareProfile(profile);
     } catch (error) {
-      setHardwareProfileError(typeof error === "string" ? error : "Could not read the saved hardware profile.");
+      setHardwareProfileError(error instanceof Error ? error.message : typeof error === "string" ? error : "Could not read the saved hardware profile.");
     } finally {
       setHardwareProfileLoading(false);
     }
