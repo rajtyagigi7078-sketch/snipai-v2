@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, protocol, powerMonitor, powerSaveBlocker, safeStorage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, protocol, powerMonitor, powerSaveBlocker, safeStorage, nativeTheme } from "electron";
 import { join, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createReadStream } from "node:fs";
@@ -38,9 +38,10 @@ process.on('uncaughtException', error => { log(error.stack || String(error)); di
 process.on('unhandledRejection', error => log(`Unhandled: ${error?.stack || error}`));
 
 async function createWindow() {
+  nativeTheme.themeSource = 'light';
   win = new BrowserWindow({
     title:'Snip AI', width:1440,height:920,minWidth:1100,minHeight:720,
-    backgroundColor:'#050505',show:false,icon:join(rootDir,'dist','snip-logo-mark.png'),
+    backgroundColor:'#f7f8fb',show:false,icon:join(rootDir,'dist','studio-mark.png'),
     webPreferences:{preload:join(rootDir,'electron','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true},
   });
   win.on('close', event => {
@@ -112,6 +113,11 @@ app.whenReady().then(async()=>{
   const updater=require('./app-updates.cjs').createUpdater({app,shell,free:freeEdition,busy:()=>backend.isBusy(),
     progress:value=>{if(win&&!win.isDestroyed())win.webContents.send('app-update-progress',value);}});
   ipcMain.handle('snipai:invoke',async(_event,command,args)=>{
+    if (command === "history_missing_files") {
+      const paths = [...new Set(Array.isArray(args?.paths) ? args.paths.filter(path => typeof path === "string") : [])].slice(0, 5000);
+      const missing = await Promise.all(paths.map(async path => (await stat(path).catch(() => null))?.isFile() ? null : path));
+      return missing.filter(Boolean);
+    }
     if(command==='check_app_update') return updater.check();
     if(command==='install_app_update') return updater.install(args.version);
     if(command==='get_free_plan') return freePlan ? freePlan.status() : null;

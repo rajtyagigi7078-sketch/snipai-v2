@@ -41,7 +41,7 @@ function createMediaBackend(backendOptions) {
   const runtimeName = mac ? 'macos-runtime' : 'windows-runtime';
   const pythonPath = mac ? 'bin/python3' : 'python.exe';
   const runtimeRoot = () => {
-    const candidates = [backendOptions.runtimeRoot, process.env.SNIP_AI_RUNTIME_ROOT, app.isPackaged && path.join(resourcesPath, runtimeName), path.join(rootDir, ".build", runtimeName), path.join(rootDir, runtimeName)].filter(Boolean);
+    const candidates = [backendOptions.runtimeRoot, process.env.SNIP_AI_RUNTIME_ROOT, app.isPackaged && path.join(resourcesPath, runtimeName), path.join(rootDir, runtimeName)].filter(Boolean);
     const result = candidates.find(p => fs.existsSync(path.join(p, 'python', pythonPath)) && fs.existsSync(path.join(p, 'pipeline', 'pipeline_runner.py')));
     if (!result) throw new Error('The Snip AI runtime is missing. Run the installer to restore Python, FFmpeg and the speech models.');
     return path.resolve(result);
@@ -53,7 +53,7 @@ function createMediaBackend(backendOptions) {
     return result;
   }
   const environment = rt => ({ ...process.env, PYTHONUNBUFFERED: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', SNIP_AI_RUNTIME_ROOT: rt.root, SNIP_AI_PYTHON: rt.python, SNIP_AI_NODE: rt.node, SNIP_AI_FFMPEG: rt.ffmpeg, SNIP_AI_FFPROBE: rt.ffprobe, SNIP_AI_WHISPER_MODEL_DIR: path.join(rt.root, 'whisper-model'), SNIP_AI_WHISPER_MODEL: 'base', SNIP_AI_HINGLISH_ENGINE: 'swift', SNIP_AI_WHISPER_DEVICE: 'cpu', SNIP_AI_SWIFT_DEVICE: 'cpu', PYTHONPATH: [ytDlpPath, process.env.PYTHONPATH || ''].filter(Boolean).join(path.delimiter), PATH: [path.dirname(rt.python), path.dirname(rt.ffmpeg), path.dirname(rt.node), process.env.PATH || ''].join(path.delimiter) });
-  const versionParts = value => String(value || '').replace(/^v/i, '').split(/[.+-]/)[0].split('.').map(part => Number(part) || 0).slice(0, 3);
+  const versionParts = value => String(value || '').replace(/^v/i, '').split(/[+-]/, 1)[0].split('.').map(part => Number(part) || 0).slice(0, 3);
   const isNewerVersion = (candidate, current) => {
     const a = versionParts(candidate), b = versionParts(current);
     for (let i = 0; i < 3; i += 1) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
@@ -67,7 +67,7 @@ function createMediaBackend(backendOptions) {
       if (fs.existsSync(path.join(updateDir, 'yt_dlp', '__init__.py'))) ytDlpPath = updateDir;
       const state = await readJson(statePath);
       const fresh = Number(state.checkedAt) > Date.now() - 24 * 60 * 60 * 1000;
-      if (fresh) return state.version || 'bundled';
+      if (fresh && !state.updateError && !isNewerVersion(state.latest, state.version)) return state.version || 'bundled';
       let current = '0.0.0';
       try { current = (await run(rt.python, ['-m', 'yt_dlp', '--version'], { env: environment(rt), timeout: 20000, track: true })).stdout.trim().split(/\s+/)[0] || current; } catch (error) { if (cancelled) throw error; }
       downloaderUpdateRequest = new AbortController();
@@ -78,7 +78,7 @@ function createMediaBackend(backendOptions) {
         const latest = String(release.tag_name || '').replace(/^v/i, '');
         if (latest && isNewerVersion(latest, current)) {
           emit('youtube-download-progress', { percent: null, downloadedBytes: 0, totalBytes: null, speed: '', eta: '', stage: 'Updating YouTube downloader' });
-          await run(rt.python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location', '--upgrade', '--target', updateDir, 'yt-dlp', 'yt-dlp-ejs'], { env: { ...environment(rt), PIP_NO_INPUT: '1' }, timeout: 180000, track: true });
+          await run(rt.python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location', '--upgrade', '--target', updateDir, 'yt-dlp[default]'], { env: { ...environment(rt), PIP_NO_INPUT: '1' }, timeout: 180000, track: true });
           ytDlpPath = updateDir;
           current = latest;
         }
@@ -504,7 +504,7 @@ function createMediaBackend(backendOptions) {
     if ((args.capture || args.autoReplay) && info.liveStatus === 'was_live') {
       if (!Number.isFinite(info.duration) || info.duration < 10) throw new Error('Replay duration unavailable: The replay is unreadable or shorter than ten seconds.');
       if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-        throw new Error('You have used all 10 free YouTube links today. Try again tomorrow or upgrade.');
+        throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
       }
       const result = await downloadReplayHighlights(rt, url, outputDir, info.duration, args);
       await backendOptions.freePlan?.useLink();
@@ -603,7 +603,7 @@ function createMediaBackend(backendOptions) {
     }
     const count = liveCaptureCount(args.count), seconds = 60;
     if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-      throw new Error('You have used all 10 free YouTube links today. Try again tomorrow or upgrade.');
+      throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
     }
     const rt = runtime();
     const folder = path.join(app.getPath('downloads'), 'Snip AI Downloads', 'live-' + randomUUID());
@@ -996,7 +996,7 @@ function createMediaBackend(backendOptions) {
     const caption = settings.caption || {};
     const rt = runtime();
     const theme = caption.theme || data.theme || 'pop';
-    await backendOptions.freePlan?.checkCaption(theme);
+    await backendOptions.freePlan?.checkCaption(theme, THEMES);
     const work = path.join(path.dirname(input), '.editor-work');
     await fsp.mkdir(work, { recursive: true });
     const runId = randomUUID().slice(0, 8);
@@ -1045,6 +1045,16 @@ function createMediaBackend(backendOptions) {
     const command = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-progress', 'pipe:1', '-stats_period', '1', '-y', '-i', data.sourcePath];
     let inputIndex = 1;
     let videoInput = '0:v';
+    const fx=[];
+    if(settings.grade==='Vibrant')fx.push('eq=saturation=1.35');
+    if(settings.grade==='Mono')fx.push('hue=s=0');
+    if(settings.motion==='Push in')fx.push("scale=w='trunc(iw*(1+0.08*min(1,t/"+data.duration+"))/2)*2':h=-2:eval=frame,crop="+data.width+":"+data.height);
+    if(settings.edgeFade){
+      const d=Math.min(.35,outputDuration/2),at=trim?.start||0;
+      fx.push('fade=t=in:st='+at+':d='+d,'fade=t=out:st='+(at+outputDuration-d)+':d='+d);
+    }
+    if(settings.frame==='White'||settings.frame==='Blue')fx.push('drawbox=x=0:y=0:w=iw:h=ih:color='+(settings.frame==='White'?'white':'0x1f66f4')+':t=iw/80');
+    if(fx.length){graph.push('[0:v]'+fx.join(',')+'[styled]');videoInput='styled'}
     for (const [label, layer] of [['pipLayered', settings.pip], ['overlayLayered', settings.overlay]]) {
       if (!layer) continue;
       const info = await probeEditorLayer(layer.src, 'pip');
@@ -1112,7 +1122,8 @@ function createMediaBackend(backendOptions) {
     }
     switch (command) {
       case 'create_clips': return exclusive('create_clips', async () => {
-        await backendOptions.freePlan?.checkCaption(args.captionTemplate);
+        await backendOptions.freePlan?.checkCaption(args.captionTemplate, THEMES);
+        await backendOptions.freePlan?.useGeneration();
         const live = await readLiveProject(args.inputPath);
         return live ? generateLiveProject(args, live) : createClips(args);
       });
@@ -1157,6 +1168,15 @@ function createMediaBackend(backendOptions) {
       }
       case 'render_clip_edit': return exclusive('render_clip_edit', () => renderClipEdit(args));
       case 'probe_video': return probe(args.path || args.inputPath);
+      case 'source_still': {
+        const input=await file(args.path,['.mp4','.mov','.mkv','.webm','.avi','.m4v']);
+        const {execFile}=require('node:child_process');
+        const bytes=await require('node:util').promisify(execFile)(runtime().ffmpeg,
+          ['-nostdin','-v','error','-threads','1','-ss','0.25','-i',input,'-an','-vf','scale=720:404:force_original_aspect_ratio=decrease','-frames:v','1','-c:v','mjpeg','-q:v','3','-f','image2pipe','pipe:1'],
+          {encoding:'buffer',windowsHide:true,timeout:8000,maxBuffer:2000000});
+        return bytes.stdout.length?'data:image/jpeg;base64,'+bytes.stdout.toString('base64'):null;
+      }
+      case 'audio_library': return require('./audio-library.cjs')(rootDir,path.join(app.getPath('userData'),'audio-library'),process.env.SNIPAI_AUDIO_ORIGIN,!!args.remote);
       case 'probe_editor_layer': return probeEditorLayer(args.path, args.kind);
       case 'validate_post_template_logo': await validateLogo(args.path); return true;
       case 'read_preview_proxy': return readPreviewProxy(args);

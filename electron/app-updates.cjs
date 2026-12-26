@@ -32,7 +32,8 @@ function createUpdater({app,shell,free,busy,progress}) {
   const os = mac ? 'macos' : 'windows';
   const edition = free ? 'free' : 'paid';
   const arch = process.arch;
-  const version = app.getVersion();
+  // Launching electron/main.mjs directly reports Electron's version during development.
+  const version = app.isPackaged === false ? require('../package.json').version : app.getVersion();
   let running = false;
   let ready = null;
   async function check() {

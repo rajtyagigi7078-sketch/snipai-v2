@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v4.0.3-mac-paid-build]
+    branches: [release/v4.7.1-mac-paid-build]
 permissions:
   contents: read
 concurrency:
@@ -24,10 +24,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci
-      - run: npm run build
-        env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      - run: unzip -q winter-ui.zip -d dist && test -f dist/winter-hat.svg && node --test electron/editor-save.test.cjs
       - run: python -m pip install numpy av onnxruntime ctranslate2 faster-whisper yt-dlp huggingface-hub
       - run: npm ci
         working-directory: windows-runtime/pipeline/swift-node
@@ -51,10 +48,30 @@ jobs:
         id: package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg --config electron-builder.mac.cjs --publish never
+        run: |
+          set -eu
+          npx electron-builder --mac dir --config electron-builder.mac.cjs --publish never
+          arch=$(node -p process.arch)
+          app=$(find release-mac -maxdepth 2 -name 'Snip AI.app' -print -quit)
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir .build/disk
+          mv "$app" .build/disk/
+          ln -s /Applications .build/disk/Applications
+          dmg="release-mac/Snip-AI-4.7.1-mac-$arch.dmg"
+          hdiutil create -volname "Snip AI" -srcfolder .build/disk -format UDZO -fs HFS+ "$dmg"
+          hdiutil verify "$dmg"
       - name: Launch packaged desktop app
-        timeout-minutes: 3
-        run: node scripts/macos-launch-smoke.cjs
+        timeout-minutes: 5
+        run: |
+          set -eu
+          export TEST_MOUNT="$RUNNER_TEMP/snipmount"
+          hdiutil attach release-mac/*.dmg -readonly -nobrowse -mountpoint "$TEST_MOUNT"
+          trap 'hdiutil detach "$TEST_MOUNT" -force' EXIT
+          codesign --verify --deep --strict "$TEST_MOUNT/Snip AI.app"
+          node scripts/macos-launch-smoke.cjs
+          shasum -a 256 release-mac/*.dmg
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,8 +92,23 @@ jobs:
             .build/mac-ui-smoke/*
           include-hidden-files: true
           compression-level: 0
-      - uses: actions/upload-artifact@v4
-        if: always()
+
+  stage:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          name: macos-ui-${{ matrix.os }}
-          path: dist/
+          pattern: macos-installer-*
+      - name: Stage tested Mac installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          cp macos-installer-*/release-mac/*.dmg .
+          sha256sum Snip-AI-4.7.1-mac-{arm64,x64}.dmg > SHA256SUMS-macos.txt
+          cat SHA256SUMS-macos.txt
+          gh release create v4.7.1-macos --target "$GITHUB_SHA" --draft --title "Snip AI 4.7.1 Winter Update | macOS Paid" --notes "For Apple Silicon (arm64) and Intel (x64). Ad-hoc signed, not Apple notarized." *.dmg SHA256SUMS-macos.txt

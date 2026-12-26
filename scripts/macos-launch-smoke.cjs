@@ -1,9 +1,9 @@
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 async function main(){
- const release=path.resolve('release-mac');
+ const release=path.resolve(process.env.TEST_MOUNT || 'release-mac');
  const free=process.env.SNIP_MAC_EDITION==='free';
  const name=free?'Snip AI Free':'Snip AI';
- const directory=fs.readdirSync(release).find(entry=>fs.existsSync(path.join(release,entry,name+'.app')));
+ const directory=process.env.TEST_MOUNT ? '.' : fs.readdirSync(release).find(entry=>fs.existsSync(path.join(release,entry,name+'.app')));
  if(!directory)throw Error('Packaged Mac app is missing');
  const app=path.join(release,directory,name+'.app');
  const report=path.resolve('.build/mac-ui-smoke');fs.mkdirSync(report,{recursive:true});
