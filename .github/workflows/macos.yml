@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v4.7.1-mac-paid-build]
+    branches: [release/v4.7.1-mac-intel-rebuild]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +34,16 @@ jobs:
           node -e "const ort=require('./windows-runtime/pipeline/swift-node/node_modules/onnxruntime-node');console.log(ort.env.versions)"
       - name: Validate desktop process handling
         run: node --test scripts/process-runner.test.cjs
-      - name: Prepare bundled native speech runtime
-        run: brew install ffmpeg-full dylibbundler
+      - name: Restore previous verified Intel FFmpeg binaries
+        run: |
+          set -eu
+          curl -fsSL --retry 3 https://github.com/rajtyagigi7078-sketch/snipai-v2/releases/download/v4.0.2-macos/Snip-AI-4.0.2-mac-x64.dmg -o previous.dmg
+          echo "39143708c5654afb3b1b4798b0243a3ad3f06ea2ca15976f2f80b7d113401b21  previous.dmg" | shasum -a 256 -c -
+          hdiutil attach previous.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/old"
+          mkdir -p .build/macos-runtime
+          ditto "$RUNNER_TEMP/old/Snip AI.app/Contents/Resources/macos-runtime/ffmpeg" .build/macos-runtime/ffmpeg
+          hdiutil detach "$RUNNER_TEMP/old"
+          .build/macos-runtime/ffmpeg/ffmpeg -version
       - name: Bundle offline runtime
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -98,10 +106,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: macos-installer-*
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-installer-macos-15
+          path: macos-installer-macos-15
+          github-token: ${{ github.token }}
+          run-id: 51950306619
       - name: Stage tested Mac installers
         env:
           GH_TOKEN: ${{ github.token }}
