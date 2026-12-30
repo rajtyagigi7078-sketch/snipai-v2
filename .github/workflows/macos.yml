@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v4.7.1-mac-intel-rebuild]
+    branches: [release/v4.7.2-unified]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +34,17 @@ jobs:
           node -e "const ort=require('./windows-runtime/pipeline/swift-node/node_modules/onnxruntime-node');console.log(ort.env.versions)"
       - name: Validate desktop process handling
         run: node --test scripts/process-runner.test.cjs
-      - name: Restore previous verified Intel FFmpeg binaries
+      - name: Restore verified FFmpeg for the runner architecture
         run: |
           set -eu
-          curl -fsSL --retry 3 https://github.com/rajtyagigi7078-sketch/snipai-v2/releases/download/v4.0.2-macos/Snip-AI-4.0.2-mac-x64.dmg -o previous.dmg
-          echo "39143708c5654afb3b1b4798b0243a3ad3f06ea2ca15976f2f80b7d113401b21  previous.dmg" | shasum -a 256 -c -
+          arch=$(node -p process.arch)
+          if [ "$arch" = arm64 ]; then
+            sum=6d44e97bff226ad321fe934ae8a6e209bb3819debf7e28b741d7e3cb354b3ba3
+          else
+            sum=06a684a7c0bab77d0cac2024c3623c5e2747792e6df39ebb6f9bb59a859f12d6
+          fi
+          curl -fsSL --retry 3 "https://github.com/rajtyagigi7078-sketch/snipai-v2/releases/download/v4.7.1-macos/Snip-AI-4.7.1-mac-$arch.dmg" -o previous.dmg
+          echo "$sum  previous.dmg" | shasum -a 256 -c -
           hdiutil attach previous.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/old"
           mkdir -p .build/macos-runtime
           ditto "$RUNNER_TEMP/old/Snip AI.app/Contents/Resources/macos-runtime/ffmpeg" .build/macos-runtime/ffmpeg
@@ -67,7 +73,7 @@ jobs:
           mkdir .build/disk
           mv "$app" .build/disk/
           ln -s /Applications .build/disk/Applications
-          dmg="release-mac/Snip-AI-4.7.1-mac-$arch.dmg"
+          dmg="release-mac/Snip-AI-4.7.2-mac-$arch.dmg"
           hdiutil create -volname "Snip AI" -srcfolder .build/disk -format UDZO -fs HFS+ "$dmg"
           hdiutil verify "$dmg"
       - name: Launch packaged desktop app
@@ -111,12 +117,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: macos-installer-*
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-installer-macos-15
-          path: macos-installer-macos-15
-          github-token: ${{ github.token }}
-          run-id: 51950306619
       - name: Stage tested Mac installers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,6 +124,6 @@ jobs:
         run: |
           set -eu
           cp macos-installer-*/release-mac/*.dmg .
-          sha256sum Snip-AI-4.7.1-mac-{arm64,x64}.dmg > SHA256SUMS-macos.txt
+          sha256sum Snip-AI-4.7.2-mac-{arm64,x64}.dmg > SHA256SUMS-macos.txt
           cat SHA256SUMS-macos.txt
-          gh release create v4.7.1-macos --target "$GITHUB_SHA" --draft --title "Snip AI 4.7.1 Winter Update | macOS Paid" --notes "For Apple Silicon (arm64) and Intel (x64). Ad-hoc signed, not Apple notarized." *.dmg SHA256SUMS-macos.txt
+          gh release create v4.7.2-macos --target "$GITHUB_SHA" --draft --title "Snip AI 4.7.2 macOS | Free and Premium" --notes "For Apple Silicon (arm64) and Intel (x64). Ad-hoc signed, not Apple notarized." *.dmg SHA256SUMS-macos.txt

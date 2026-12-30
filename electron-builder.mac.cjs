@@ -1,5 +1,6 @@
 module.exports = {
   appId: 'com.snipai.desktop',
+  extraMetadata: {snipFreeEdition:true},
   productName: 'Snip AI',
   directories: { output: 'release-mac' },
   electronDist: null,

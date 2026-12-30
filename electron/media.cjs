@@ -504,7 +504,7 @@ function createMediaBackend(backendOptions) {
     if ((args.capture || args.autoReplay) && info.liveStatus === 'was_live') {
       if (!Number.isFinite(info.duration) || info.duration < 10) throw new Error('Replay duration unavailable: The replay is unreadable or shorter than ten seconds.');
       if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-        throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
+        throw new Error('Both free imports used. Try after midnight IST or upgrade.');
       }
       const result = await downloadReplayHighlights(rt, url, outputDir, info.duration, args);
       await backendOptions.freePlan?.useLink();
@@ -512,7 +512,7 @@ function createMediaBackend(backendOptions) {
     }
     if (args.capture) throw new Error('Live stream not found: This link does not point to an active broadcast or a playable replay.');
     if (urlLooksLive && args.autoReplay && !info.liveStatus) throw new Error('Stream status unavailable: YouTube did not confirm whether this broadcast has ended.');
-    await backendOptions.freePlan?.useLink();
+    if ((await backendOptions.freePlan?.status())?.remaining===0) throw Error('Both free imports used. Try after midnight IST or upgrade.');
     emit('youtube-download-progress', { percent: null, downloadedBytes: 0, totalBytes: null, speed: '', eta: '', stage: 'Starting video transfer' });
     const result = await run(rt.python, ['-m', 'yt_dlp', '--js-runtimes', `node:${rt.node}`, '--ffmpeg-location', rt.ffmpeg, '--no-playlist', '--newline', '--progress', '--socket-timeout', '20', '--retries', '2', '--progress-template', 'download:SNIP_PROGRESS:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress._speed_str)s|%(progress._eta_str)s', '--format', 'bv*[height<=1080]+ba/b[height<=1080]/b', '--merge-output-format', 'mp4', '--restrict-filenames', '--print', 'after_move:filepath', '--output', path.join(outputDir, '%(title).100s-%(id)s.%(ext)s'), url.href], { env: environment(rt), track: true, logPath: path.join(outputDir, 'download.log'), onLine: line => {
       if (!line.includes('SNIP_PROGRESS:')) return;
@@ -523,6 +523,7 @@ function createMediaBackend(backendOptions) {
     const found = result.stdout.split(/\r?\n/).map(s => s.trim()).reverse().find(s => path.isAbsolute(s) && fs.existsSync(s));
     if (!found) throw new Error(`Downloader did not return a video. See ${outputDir}`);
     await probe(found);
+    await backendOptions.freePlan?.useLink();
     emit('youtube-download-progress', { percent: 100, downloadedBytes: 0, totalBytes: null, speed: '', eta: '', stage: 'Download complete' });
     return found;
   }
@@ -603,7 +604,7 @@ function createMediaBackend(backendOptions) {
     }
     const count = liveCaptureCount(args.count), seconds = 60;
     if ((await backendOptions.freePlan?.status())?.remaining === 0) {
-      throw new Error('You have used all 10 free YouTube links in the last 24 hours. Try again when a slot resets or upgrade.');
+      throw new Error('Both free imports used. Try after midnight IST or upgrade.');
     }
     const rt = runtime();
     const folder = path.join(app.getPath('downloads'), 'Snip AI Downloads', 'live-' + randomUUID());
@@ -1123,7 +1124,7 @@ function createMediaBackend(backendOptions) {
     switch (command) {
       case 'create_clips': return exclusive('create_clips', async () => {
         await backendOptions.freePlan?.checkCaption(args.captionTemplate, THEMES);
-        await backendOptions.freePlan?.useGeneration();
+        if ((args.splitRegions?.length || args.customText?.text || args.logoPath || args.postTemplate || args.autoScreenText || args.sourceLayers?.pip || args.sourceLayers?.overlay || args.sourceLayers?.audio?.length) && (await backendOptions.freePlan?.status())?.paid===false) throw Error('Advanced settings require Premium.');
         const live = await readLiveProject(args.inputPath);
         return live ? generateLiveProject(args, live) : createClips(args);
       });

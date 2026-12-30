@@ -106,8 +106,9 @@ app.whenReady().then(async()=>{
   const mediaModule = require('./media.cjs');
   powerMonitor.on('suspend',()=>{systemSuspended=true;log('System suspended; media deadlines paused.');});
   powerMonitor.on('resume',()=>{systemSuspended=false;log('System resumed; media deadlines resumed.');});
-  const freePlan = freeEdition
-    ? require('./free-plan.cjs').createFreePlan(app.getPath('userData'), () => uninstallLicense().isActive())
+  const purchases = require('./store-purchase.cjs')('snip-ai',{app,shell,safeStorage},()=>uninstallLicense().isActive());
+  const freePlan = (process.platform==='win32' || process.platform==='darwin' || freeEdition)
+    ? require('./free-plan.cjs').createFreePlan(app.getPath('userData'), purchases.paid)
     : null;
   backend = mediaModule.createMediaBackend({runtimeRoot,freePlan,preferGpu:packageMetadata.snipWindowsCompute === 'gpu',userData:app.getPath('userData'),downloads:app.getPath('downloads'),isSuspended:()=>systemSuspended,send:(event,payload)=>{if(win&&!win.isDestroyed())win.webContents.send(event,payload);}});
   const updater=require('./app-updates.cjs').createUpdater({app,shell,free:freeEdition,busy:()=>backend.isBusy(),
@@ -120,8 +121,11 @@ app.whenReady().then(async()=>{
     }
     if(command==='check_app_update') return updater.check();
     if(command==='install_app_update') return updater.install(args.version);
+    if(command==='store_offer') return purchases.status();
+    if(command==='use_file')return freePlan?.consume();
+    if(command==='store_checkout') return purchases.checkout(args.phone);
     if(command==='get_free_plan') return freePlan ? freePlan.status() : null;
-    if(command==='activate_windows_license') return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
+    if(command==='activate_windows_license') return ['win32','darwin'].includes(process.platform) ? uninstallLicense().activate(args) : null;
     if(command==='reset_workspace'){
       await backend.cancel();
       log('User requested workspace recovery restart; saved media and activation preserved.');
@@ -142,10 +146,10 @@ app.whenReady().then(async()=>{
       return backend.invoke('check_runtime',{});
     }
     if(command==='save_uninstall_license') {
-      return process.platform === 'win32' ? uninstallLicense().activate(args) : null;
+      return ['win32','darwin'].includes(process.platform) ? uninstallLicense().activate(args) : null;
     }
     if(command==='clear_uninstall_license') {
-      if (process.platform === 'win32') await uninstallLicense().clear();
+      if (['win32','darwin'].includes(process.platform)) await uninstallLicense().clear();
       return null;
     }
     if(command==='was_license_released') return existsSync(uninstallLicense().marker);
