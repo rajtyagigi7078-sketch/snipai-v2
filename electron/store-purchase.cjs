@@ -1,25 +1,51 @@
 const {randomBytes}=require('node:crypto'),fs=require('node:fs/promises'),path=require('node:path');
 module.exports=function store(product,{app,shell,safeStorage},legacy,request=fetch,now=Date.now){
   const file=path.join(app.getPath('userData'),product+'-pass.dat');
+const base=app.getPath('userData');
+  const local=require('./annual-cache.cjs')(base,product);
+  async function redeem(input){
+    const code=String(input||'').trim().toUpperCase().replace(/[‐‑‒–—−]/g,'-').replace(/\s+/g,'');
+    const prefix=product==='capsnip'?'REF-CAP-':'REF-AI-';
+    if(!code.startsWith(prefix))throw Error('Use a referral code for '+(product==='capsnip'?'CapSnip':'Snip AI')+'.');
+    if(!/^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$/.test(code.slice(prefix.length)))throw Error('Check the referral code and try again.');
+    if(await legacy())return {active:true,lifetime:true};
+    const active=await local.read('referral').catch(()=>null);
+    if(active?.until>now())return {active:true,until:active.until};
+    const paid=await read().catch(()=>null);
+    if(paid?.until>now())return {active:true,until:paid.until};
+    const token=await local.device();
+    const r=await call('redeem',token,undefined,code);
+    if(r.state!=='paid'||!Number.isSafeInteger(r.until)||r.until<=now()){
+      throw Error(r.state==='used'?'This code is already linked to another device.':r.state==='expired'?'This referral code has expired.':'Invalid referral code for this app.');
+    }
+    await local.save('referral',{until:r.until});
+    return {active:true,until:r.until};
+  }
+
   let next=0,tail=Promise.resolve();
   function serial(fn){const task=tail.then(fn);tail=task.catch(()=>{});return task}
   async function read(){
-    try{return JSON.parse(safeStorage.decryptString(await fs.readFile(file)))}
+    const fresh=await local.read('payment');
+    if(fresh)return fresh;
+
+    try{const previous=await fs.readFile(file);return JSON.parse(safeStorage.decryptString(previous))}
     catch(e){if(e.code==='ENOENT')return {};throw Error('Could not read Premium access.')}
   }
   async function save(data){
-    await fs.writeFile(file+'.tmp',safeStorage.encryptString(JSON.stringify(data)));
-    await fs.rename(file+'.tmp',file);
+    return local.save('payment',data);
+
   }
-  async function call(action,token,phone){
+  async function call(action,token,phone,code){
     const res=await request('https://lhwvxzumettopbydrysl.supabase.co/functions/v1/desktop-plan',{
       method:'POST',headers:{apikey:'sb_publishable_5m7VQ1dQ8jZxMPRmId-SAw_cQsDSzhK','Content-Type':'application/json'},
-      body:JSON.stringify({action,product,token,phone}),signal:AbortSignal.timeout(15000)});
+      body:JSON.stringify({action,product,token,phone,code,plan:'annual-v2'}),signal:AbortSignal.timeout(15000)});
     if(!res.ok)throw Error('Store unavailable. Please try again later.');
     return res.json();
   }
   async function status(){
     if(await legacy())return {active:true,lifetime:true};
+    const ref=await local.read('referral').catch(()=>null);
+    if(ref?.until>now())return {active:true,until:ref.until};
     const data=await read();
     if(data.token && !data.until && now()>=next){
       next=now()+10000;
@@ -38,7 +64,7 @@ module.exports=function store(product,{app,shell,safeStorage},legacy,request=fet
     if(current.active)throw Error('Premium already active.');
     let data=await read();
     if(!current.pending){
-      if(!safeStorage.isEncryptionAvailable())throw Error('Secure storage unavailable.');
+      await local.device();
       if(!/^\d{10}$/.test(phone))throw Error('Enter a 10-digit mobile number.');
       const token=randomBytes(32).toString('hex');
       const r=await call('create',token,phone);
@@ -50,5 +76,6 @@ module.exports=function store(product,{app,shell,safeStorage},legacy,request=fet
     const fragment=new URLSearchParams({session:data.session,mode:data.mode});
     await shell.openExternal('https://snipai.co.in/desktop-checkout.html#'+fragment);
   }
-  return {status:()=>serial(status),checkout:phone=>serial(()=>checkout(phone)),paid:()=>serial(async()=>(await status()).active)};
+  return {redeem:code=>serial(()=>redeem(code)),status:()=>serial(status),checkout:phone=>serial(()=>checkout(phone)),paid:()=>serial(async()=>(await status()).active)};
 };
+

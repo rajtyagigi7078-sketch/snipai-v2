@@ -121,6 +121,7 @@ app.whenReady().then(async()=>{
     }
     if(command==='check_app_update') return updater.check();
     if(command==='install_app_update') return updater.install(args.version);
+    if(command==='redeem_referral')return purchases.redeem(args.code);
     if(command==='store_offer') return purchases.status();
     if(command==='use_file')return freePlan?.consume();
     if(command==='store_checkout') return purchases.checkout(args.phone);
