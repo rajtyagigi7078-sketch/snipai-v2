@@ -1,0 +1,24 @@
+name: Stage verified Intel desktop build
+on:
+  push:
+    branches: [release/stage-472-intel]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-installer-macos-15-intel
+          github-token: ${{ github.token }}
+          run-id: 52664962405
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          mv release-mac/Snip-AI-4.7.2-mac-x64.dmg Snip-AI-Free-4.7.2-mac-x64.dmg
+          sha256sum *.dmg | tee SHA256SUMS-x64.txt
+          gh release create v4.7.2-macos-free --target 4f2f066408f8aeaef4256db9789ac257da984832 --draft --title "Snip AI 4.7.2 for macOS" --notes "Intel desktop installer with free imports and optional Premium. Ad-hoc signed and not notarized by Apple." *.dmg SHA256SUMS-x64.txt
