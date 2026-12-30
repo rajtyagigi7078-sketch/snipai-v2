@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/v4.7.2-unified]
+    branches: [release/arm-472-native]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -116,14 +116,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: macos-installer-*
-      - name: Stage tested Mac installers
-        env:
+          name: macos-installer-macos-26
+      - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          cp macos-installer-*/release-mac/*.dmg .
-          sha256sum Snip-AI-4.7.2-mac-{arm64,x64}.dmg > SHA256SUMS-macos.txt
-          cat SHA256SUMS-macos.txt
-          gh release create v4.7.2-macos --target "$GITHUB_SHA" --draft --title "Snip AI 4.7.2 macOS | Free and Premium" --notes "For Apple Silicon (arm64) and Intel (x64). Ad-hoc signed, not Apple notarized." *.dmg SHA256SUMS-macos.txt
+          mv release-mac/Snip-AI-4.7.2-mac-arm64.dmg Snip-AI-Free-4.7.2-mac-arm64.dmg
+          sha256sum *.dmg | tee SHA256SUMS-arm64.txt
+          gh release upload v4.7.2-macos-free *.dmg SHA256SUMS-arm64.txt
