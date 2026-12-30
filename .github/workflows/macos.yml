@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/referral-474]
+    branches: [release/offers-475]
 permissions:
   contents: read
 concurrency:
@@ -74,7 +74,7 @@ jobs:
           mkdir .build/disk
           mv "$app" .build/disk/
           ln -s /Applications .build/disk/Applications
-          dmg="release-mac/Snip-AI-4.7.4-mac-$arch.dmg"
+          dmg="release-mac/Snip-AI-4.7.5-mac-$arch.dmg"
           hdiutil create -volname "Snip AI" -srcfolder .build/disk -format UDZO -fs HFS+ "$dmg"
           hdiutil verify "$dmg"
       - name: Launch packaged desktop app
@@ -124,8 +124,9 @@ jobs:
         run: |
           set -eu
           for arch in arm64 x64; do
-            mv macos-installer-*/release-mac/Snip-AI-4.7.4-mac-$arch.dmg Snip-AI-Free-4.7.4-mac-$arch.dmg
+            mv macos-installer-*/release-mac/Snip-AI-4.7.5-mac-$arch.dmg Snip-AI-Free-4.7.5-mac-$arch.dmg
           done
           sha256sum *.dmg | tee SHA256SUMS-macos.txt
-          gh release create v4.7.4-macos-free --target "$GITHUB_SHA" --draft --title 'Snip AI 4.7.4 for macOS' --notes 'Annual referral codes and legacy activation. Apple Silicon and Intel. Ad-hoc signed, not notarized.' *.dmg SHA256SUMS-macos.txt
+          gh release create v4.7.5-macos-free --target "$GITHUB_SHA" --draft --title 'Snip AI 4.7.5 for macOS' --notes 'Online offers and referral codes. Apple Silicon and Intel. Ad-hoc signed, not notarized.' *.dmg SHA256SUMS-macos.txt
+
 

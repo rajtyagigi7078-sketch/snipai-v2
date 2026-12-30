@@ -124,7 +124,9 @@ app.whenReady().then(async()=>{
     if(command==='redeem_referral')return purchases.redeem(args.code);
     if(command==='store_offer') return purchases.status();
     if(command==='use_file')return freePlan?.consume();
-    if(command==='store_checkout') return purchases.checkout(args.phone);
+    if(command==='store_catalog')return purchases.offer();
+    if(command==='store_bundle')return purchases.bundle();
+    if(command==='store_checkout') return purchases.checkout(args.phone,args.quote);
     if(command==='get_free_plan') return freePlan ? freePlan.status() : null;
     if(command==='activate_windows_license') return ['win32','darwin'].includes(process.platform) ? uninstallLicense().activate(args) : null;
     if(command==='reset_workspace'){

@@ -35,10 +35,21 @@ const base=app.getPath('userData');
     return local.save('payment',data);
 
   }
-  async function call(action,token,phone,code){
+  let inFlight
+  function offer(){
+    if(!inFlight)inFlight=request('https://lhwvxzumettopbydrysl.supabase.co/functions/v1/store-annual',{cache:'no-store',signal:AbortSignal.timeout(6500)}).then(async r=>{
+      if(!r.ok)throw Error('Offline')
+      const data=await r.json(),amount=data.prices?.[product],bundle=data.prices?.bundle
+      if(!Number.isSafeInteger(amount)||amount<1||amount>99999||!data.annual)throw Error('Invalid plan')
+      return {amount,name:data.discounted?.[product]?String(data.name||'Sale').slice(0,60):'',bundle:Number.isSafeInteger(bundle)&&bundle>0?bundle:0}
+    }).catch(()=>null).finally(()=>{inFlight=null})
+    return inFlight
+  }
+  async function call(action,token,phone,code,quote){
     const res=await request('https://lhwvxzumettopbydrysl.supabase.co/functions/v1/desktop-plan',{
       method:'POST',headers:{apikey:'sb_publishable_5m7VQ1dQ8jZxMPRmId-SAw_cQsDSzhK','Content-Type':'application/json'},
-      body:JSON.stringify({action,product,token,phone,code,plan:'annual-v2'}),signal:AbortSignal.timeout(15000)});
+      body:JSON.stringify({action,product,token,phone,code,plan:'annual-v3',quote}),signal:AbortSignal.timeout(15000)});
+    if(res.status===409&&action==='create')throw Error('Price changed. Review the latest offer.')
     if(!res.ok)throw Error('Store unavailable. Please try again later.');
     return res.json();
   }
@@ -59,7 +70,7 @@ const base=app.getPath('userData');
     }
     return {active:data.until>now(),until:data.until,pending:!!data.token&&!data.until};
   }
-  async function checkout(phone){
+  async function checkout(phone,quote){
     const current=await status();
     if(current.active)throw Error('Premium already active.');
     let data=await read();
@@ -67,7 +78,7 @@ const base=app.getPath('userData');
       await local.device();
       if(!/^\d{10}$/.test(phone))throw Error('Enter a 10-digit mobile number.');
       const token=randomBytes(32).toString('hex');
-      const r=await call('create',token,phone);
+      const r=await call('create',token,phone,undefined,quote);
       if(!r.session||r.mode!=='production')throw Error('Checkout unavailable.');
       data={token,session:r.session,mode:r.mode};
       await save(data);
@@ -76,6 +87,6 @@ const base=app.getPath('userData');
     const fragment=new URLSearchParams({session:data.session,mode:data.mode});
     await shell.openExternal('https://snipai.co.in/desktop-checkout.html#'+fragment);
   }
-  return {redeem:code=>serial(()=>redeem(code)),status:()=>serial(status),checkout:phone=>serial(()=>checkout(phone)),paid:()=>serial(async()=>(await status()).active)};
+  return {offer,bundle:()=>shell.openExternal("https://snipai.co.in/premium?app=bundle"),redeem:code=>serial(()=>redeem(code)),status:()=>serial(status),checkout:(phone,quote)=>serial(()=>checkout(phone,quote)),paid:()=>serial(async()=>(await status()).active)};
 };
 
