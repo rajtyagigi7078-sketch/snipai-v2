@@ -2,7 +2,7 @@ name: macOS runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [release/arm-472-native]
+    branches: [release/activation-473]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - run: node scripts/receipt-test.cjs
       - run: npm ci
       - run: unzip -q winter-ui.zip -d dist && test -f dist/winter-hat.svg && node --test electron/editor-save.test.cjs
       - run: python -m pip install numpy av onnxruntime ctranslate2 faster-whisper yt-dlp huggingface-hub
@@ -73,7 +74,7 @@ jobs:
           mkdir .build/disk
           mv "$app" .build/disk/
           ln -s /Applications .build/disk/Applications
-          dmg="release-mac/Snip-AI-4.7.2-mac-$arch.dmg"
+          dmg="release-mac/Snip-AI-4.7.3-mac-$arch.dmg"
           hdiutil create -volname "Snip AI" -srcfolder .build/disk -format UDZO -fs HFS+ "$dmg"
           hdiutil verify "$dmg"
       - name: Launch packaged desktop app
@@ -116,12 +117,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: macos-installer-macos-26
+          pattern: macos-installer-*
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          mv release-mac/Snip-AI-4.7.2-mac-arm64.dmg Snip-AI-Free-4.7.2-mac-arm64.dmg
-          sha256sum *.dmg | tee SHA256SUMS-arm64.txt
-          gh release upload v4.7.2-macos-free *.dmg SHA256SUMS-arm64.txt
+          for arch in arm64 x64; do
+            mv macos-installer-*/release-mac/Snip-AI-4.7.3-mac-$arch.dmg Snip-AI-Free-4.7.3-mac-$arch.dmg
+          done
+          sha256sum *.dmg | tee SHA256SUMS-macos.txt
+          gh release create v4.7.3-macos-free --target "$GITHUB_SHA" --draft --title 'Snip AI 4.7.3 for macOS' --notes 'Lifetime activation without Keychain. Apple Silicon and Intel. Ad-hoc signed, not notarized.' *.dmg SHA256SUMS-macos.txt

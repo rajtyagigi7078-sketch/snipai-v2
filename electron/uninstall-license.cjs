@@ -6,6 +6,7 @@ const releaseUrl = 'https://lhwvxzumettopbydrysl.supabase.co/functions/v1/store-
 const activationUrl = releaseUrl.replace('store-release-license', 'store-activate-license');
 
 function createUninstallLicense(profile, encryption, request = fetch) {
+  const receipt = process.platform==='darwin' ? require('./local-receipt.cjs')(profile,'snip-ai') : null;
   const credential = join(profile, 'uninstall-license.bin');
   const marker = join(profile, 'license-released');
 
@@ -29,12 +30,8 @@ function createUninstallLicense(profile, encryption, request = fetch) {
 
   async function activate(activation) {
     validate(activation);
-    if (!encryption.isEncryptionAvailable()) throw new Error('System credential protection is unavailable.');
-    if (process.platform === 'darwin') {
-      const probe = randomUUID();
-      if (encryption.decryptString(encryption.encryptString(probe)) !== probe)
-        throw Error('Allow Keychain access before activating Snip AI.');
-    }
+    if(receipt) await receipt.prepare();
+    else if(!encryption.isEncryptionAvailable()) throw Error('System credential protection is unavailable.');
     const { key, deviceId, publishableKey } = activation;
     const response = await request(activationUrl, {
       method: 'POST',
@@ -46,11 +43,16 @@ function createUninstallLicense(profile, encryption, request = fetch) {
     if (!response.ok || data?.active !== true || data.product_slug !== 'snip-ai') {
       throw new Error(data?.error || 'This key could not activate Snip AI.');
     }
-    await save(activation);
+    if(data.device_id && data.device_id!==deviceId)throw Error('Unexpected activation response.');
+    if(receipt){
+      await receipt.save({active:true,product_slug:'snip-ai',device_id:deviceId,key_last4:key.slice(-4)});
+      await rm(marker,{force:true});
+    }else await save(activation);
     return { active: true, product_slug: 'snip-ai', key_last4: data.key_last4 || key.slice(-4) };
   }
 
   async function isActive() {
+    if(receipt)return Boolean(await receipt.read());
     try {
       validate(JSON.parse(encryption.decryptString(await readFile(credential))));
       return true;
@@ -60,6 +62,7 @@ function createUninstallLicense(profile, encryption, request = fetch) {
   }
 
   async function clear() {
+    if(receipt)await receipt.clear();
     await writeFile(marker, '');
     await rm(credential, {force:true});
   }
